@@ -151,7 +151,7 @@ export function adsSummary(days: AdDay[], channel: "meta" | "google", w: Window)
 
 export type ShopView = {
   recent: { name: string; when: string; total: number; printful: number | null; margin: number | null; country: string }[];
-  topProducts: { title: string; qty: number; revenue: number }[];
+  topProducts: { title: string; qty: number; revenue: number; productId: number | null; image?: string }[];
   countries: { code: string; orders: number }[];
   unmatchedPrintful: number;
 };
@@ -178,12 +178,12 @@ export function shopView(inp: Inputs, w: Window, s: Settings): ShopView {
       country: o.country,
     };
   });
-  const prod = new Map<string, { qty: number; revenue: number }>();
+  const prod = new Map<string, { qty: number; revenue: number; productId: number | null }>();
   const ctry = new Map<string, number>();
   for (const o of ords) {
     ctry.set(o.country || "?", (ctry.get(o.country || "?") || 0) + 1);
     for (const it of o.items) {
-      const cur = prod.get(it.title) || { qty: 0, revenue: 0 };
+      const cur = prod.get(it.title) || { qty: 0, revenue: 0, productId: it.productId ?? null };
       cur.qty += it.qty;
       cur.revenue += it.amount;
       prod.set(it.title, cur);
@@ -194,7 +194,7 @@ export function shopView(inp: Inputs, w: Window, s: Settings): ShopView {
   return {
     recent,
     topProducts: [...prod.entries()]
-      .map(([title, v]) => ({ title, qty: v.qty, revenue: r2(v.revenue) }))
+      .map(([title, v]) => ({ title, qty: v.qty, revenue: r2(v.revenue), productId: v.productId }))
       .sort((a, b) => b.qty - a.qty || b.revenue - a.revenue)
       .slice(0, 12),
     countries: [...ctry.entries()].map(([code, orders]) => ({ code, orders })).sort((a, b) => b.orders - a.orders),

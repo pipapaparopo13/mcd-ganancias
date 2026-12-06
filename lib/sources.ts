@@ -11,7 +11,7 @@ export type Order = {
   day: string;
   total: number; // con IVA, después de reembolsos
   country: string;
-  items: { title: string; qty: number; amount: number }[];
+  items: { title: string; qty: number; amount: number; productId: number | null }[];
 };
 
 export type PrintfulOrder = {
@@ -101,6 +101,7 @@ export function fetchShopifyOrders(startMs: number, endMs: number): Promise<Orde
             title: String(li.title || ""),
             qty: Number(li.quantity) || 0,
             amount: (Number(li.price) || 0) * (Number(li.quantity) || 0) - (Number(li.total_discount) || 0),
+            productId: li.product_id ? Number(li.product_id) : null,
           })),
         });
       }
@@ -260,4 +261,25 @@ export function fetchGoogleDays(from: string, to: string): Promise<AdDay[]> {
     }
     return [...byDay.values()];
   });
+}
+
+/** Foto principal de cada producto (para enseñar lo que más se vende). */
+export function fetchProductImages(ids: number[]): Promise<Record<string, string>> {
+  const uniq = [...new Set(ids)].sort((a, b) => a - b).slice(0, 100);
+  if (!uniq.length) return Promise.resolve({});
+  return cached(`images:${uniq.join(",")}`, async () => {
+    const token = await shopifyToken();
+    const r = await fetch(`https://${SHOP()}/admin/api/${SHOPIFY_API}/products.json?ids=${uniq.join(",")}&fields=id,image&limit=100`, {
+      headers: { "x-shopify-access-token": token, "user-agent": UA },
+      cache: "no-store",
+    });
+    if (!r.ok) return {};
+    const d = await r.json();
+    const out: Record<string, string> = {};
+    for (const p of d.products || []) {
+      const src = p.image?.src;
+      if (src) out[String(p.id)] = src.includes("?") ? `${src}&width=400` : `${src}?width=400`;
+    }
+    return out;
+  }, 60 * 60 * 1000);
 }

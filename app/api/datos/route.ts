@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolvePeriod, windowBounds, type PeriodKey } from "@/lib/periods";
 import { parseSettings } from "@/lib/settings";
-import { fetchGoogleDays, fetchMetaDays, fetchPrintfulOrders, fetchShopifyOrders } from "@/lib/sources";
+import { fetchGoogleDays, fetchMetaDays, fetchPrintfulOrders, fetchProductImages, fetchShopifyOrders } from "@/lib/sources";
 import { adsSummary, computeMoney, dailySeries, shopView, type Inputs } from "@/lib/finance";
 import { clearCache } from "@/lib/cache";
 import { demoInputs } from "@/lib/demo";
@@ -41,6 +41,17 @@ export async function GET(req: Request) {
     inputs = { orders: val(shop, []), printful: val(pf, []), meta: val(meta, []), google: val(google, []) };
   }
 
+  const shop = shopView(inputs, spec.current, settings);
+  if (process.env.DEMO === "1") {
+    shop.topProducts.forEach((p, i) => (p.image = `/demo/${i % 4}.jpg`));
+  } else {
+    const ids = shop.topProducts.map((p) => p.productId).filter((x): x is number => !!x);
+    const imgs = await fetchProductImages(ids).catch(() => ({}) as Record<string, string>);
+    shop.topProducts.forEach((p) => {
+      if (p.productId && imgs[String(p.productId)]) p.image = imgs[String(p.productId)];
+    });
+  }
+
   const body = {
     ok: true,
     generatedAt: now.toISOString(),
@@ -55,7 +66,7 @@ export async function GET(req: Request) {
       metaPrev: adsSummary(inputs.meta, "meta", spec.previous),
       googlePrev: adsSummary(inputs.google, "google", spec.previous),
     },
-    shop: shopView(inputs, spec.current, settings),
+    shop,
     errors,
     demo: process.env.DEMO === "1",
   };

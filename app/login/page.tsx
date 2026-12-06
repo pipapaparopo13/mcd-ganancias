@@ -17,22 +17,26 @@ export default function Login() {
     }).catch(() => null);
     setBusy(false);
     if (r?.ok) window.location.href = "/";
-    else setErr(r ? "Contraseña incorrecta" : "Sin conexión");
+    else setErr(r ? "Esa no es la contraseña." : "Sin conexión.");
   }
 
   return (
     <main className="login">
       <form onSubmit={submit}>
-        <h1>
-          Me cago<br />en el diablo<span>.</span>
+        <h1 className="in">
+          Lo que<br />ganas<b>.</b>
         </h1>
-        <p className="note">Lo que ganas, sin adornos.</p>
-        <label className="field">
-          <span>Contraseña</span>
+        <p className="in in-1">Me Cago en el Diablo, sin adornos.</p>
+        <label className="in in-2">
+          Contraseña
           <input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus required />
         </label>
-        {err && <p className="err" role="alert">{err}</p>}
-        <button className="btn solid" disabled={busy || !pw}>
+        {err && (
+          <p className="err" role="alert">
+            {err}
+          </p>
+        )}
+        <button className="act in in-3" disabled={busy || !pw}>
           {busy ? "Entrando…" : "Entrar"}
         </button>
       </form>

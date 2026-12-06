@@ -33,7 +33,7 @@ export function demoInputs(now: Date): Inputs {
       const qty = rand(i * 13 + k) > 0.7 ? 2 : 1;
       const total = p[1] * qty + (rand(k + i) > 0.5 ? 0 : 3.9);
       id++;
-      orders.push({ id, name: `#${4000 + id - 7000000000}`, createdMs: t, day: madridDay(new Date(t)), total, country: rand(id) > 0.9 ? "FR" : "ES", items: [{ title: p[0], qty, amount: p[1] * qty }] });
+      orders.push({ id, name: `#${4000 + id - 7000000000}`, createdMs: t, day: madridDay(new Date(t)), total, country: rand(id) > 0.9 ? "FR" : "ES", items: [{ title: p[0], qty, amount: p[1] * qty, productId: PRODUCTOS.indexOf(p) + 1 }] });
       const gross = (p[1] > 30 ? 21.5 : 11.2) * qty + 4.49;
       printful.push({ externalId: String(id), createdMs: t + 3600000, day: madridDay(new Date(t + 3600000)), gross, vat: gross - gross / 1.21, status: "fulfilled" });
     }
