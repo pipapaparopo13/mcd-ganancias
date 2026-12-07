@@ -228,7 +228,7 @@ export function fetchGoogleDays(from: string, to: string): Promise<AdDay[]> {
   return cached(`google:${from}:${to}`, async () => {
     const cid = (process.env.GOOGLE_ADS_CUSTOMER_ID || "").replace(/\D/g, "");
     const dev = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
-    if (!cid || !dev) throw new Error("Google: faltan las claves");
+    if (!cid) throw new Error("Google: faltan las claves");
     const token = await googleToken();
     const query =
       "SELECT segments.date, metrics.cost_micros, metrics.clicks, metrics.conversions, metrics.conversions_value " +
@@ -237,14 +237,14 @@ export function fetchGoogleDays(from: string, to: string): Promise<AdDay[]> {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
-        "developer-token": dev,
+        ...(dev ? { "developer-token": dev } : {}),
         "login-customer-id": process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID?.replace(/\D/g, "") || cid,
         "content-type": "application/json",
       },
       body: JSON.stringify({ query }),
       cache: "no-store",
     });
-    if (!r.ok) throw safeError("Google", r.status);
+    if (!r.ok) throw new Error(dev ? `Google: error HTTP ${r.status}` : "Google: falta el developer token de Google Ads");
     const d = await r.json();
     const byDay = new Map<string, AdDay>();
     for (const batch of d || []) {
