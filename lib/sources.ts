@@ -12,7 +12,27 @@ export type Order = {
   total: number; // con IVA, después de reembolsos
   country: string;
   items: { title: string; qty: number; amount: number; productId: number | null }[];
+  customerId?: number | null;
+  customerSinceMs?: number | null; // cuándo se creó el cliente en Shopify
+  source?: string; // de dónde llegó: meta, google, instagram, tiktok, directo, otros
 };
+
+/** Canal de llegada a partir de la página de entrada y la web de origen del pedido. */
+export function orderSource(landing: string, referrer: string, sourceName: string): string {
+  const l = (landing || "").toLowerCase();
+  const r = (referrer || "").toLowerCase();
+  if (/fbclid|utm_source=(facebook|fb|ig|instagram|meta)/.test(l)) return "meta";
+  if (/gclid|gbraid|wbraid|utm_source=google/.test(l)) return "google";
+  if (/ttclid|utm_source=tiktok/.test(l) || r.includes("tiktok")) return "tiktok";
+  if (r.includes("instagram")) return "instagram";
+  if (r.includes("facebook") || r.includes("fb.")) return "meta";
+  if (r.includes("google")) return "google";
+  if (sourceName && !["web", "shopify_draft_order", ""].includes(sourceName)) return "otros";
+  if (!r) return "directo";
+  return "otros";
+}
+
+export type CampaignDay = { channel: "meta" | "google"; id: string; name: string; day: string; spend: number; purchases: number; value: number };
 
 export type PrintfulOrder = {
   id: number;
@@ -68,7 +88,7 @@ async function shopifyToken(force = false): Promise<string> {
 
 export function fetchShopifyOrders(startMs: number, endMs: number): Promise<Order[]> {
   return cached(`shopify:${startMs}:${endMs}`, async () => {
-    const fields = "id,name,created_at,current_total_price,cancelled_at,financial_status,test,line_items,shipping_address,billing_address";
+    const fields = "id,name,created_at,current_total_price,cancelled_at,financial_status,test,line_items,shipping_address,billing_address,customer,landing_site,referring_site,source_name";
     let url: string | null =
       `https://${SHOP()}/admin/api/${SHOPIFY_API}/orders.json?status=any&limit=250` +
       `&created_at_min=${new Date(startMs).toISOString()}&created_at_max=${new Date(endMs).toISOString()}&fields=${fields}`;
@@ -104,6 +124,9 @@ export function fetchShopifyOrders(startMs: number, endMs: number): Promise<Orde
             amount: (Number(li.price) || 0) * (Number(li.quantity) || 0) - (Number(li.total_discount) || 0),
             productId: li.product_id ? Number(li.product_id) : null,
           })),
+          customerId: o.customer?.id ? Number(o.customer.id) : null,
+          customerSinceMs: o.customer?.created_at ? Date.parse(o.customer.created_at) : null,
+          source: orderSource(o.landing_site || "", o.referring_site || "", o.source_name || ""),
         });
       }
       const link = r.headers.get("link") || "";
@@ -249,6 +272,44 @@ export function fetchMetaDays(from: string, to: string): Promise<AdDay[]> {
   });
 }
 
+/** Gasto y compras por campaña y día (Meta). */
+export function fetchMetaCampaigns(from: string, to: string): Promise<CampaignDay[]> {
+  return cached(`metac:${from}:${to}`, async () => {
+    const token = process.env.META_USER_ACCESS_TOKEN || process.env.META_ADS_TOKEN;
+    const raw = process.env.META_AD_ACCOUNT_ID;
+    if (!token || !raw) throw new Error("Meta: faltan las claves");
+    const acc = raw.startsWith("act_") ? raw : `act_${raw}`;
+    const range = encodeURIComponent(JSON.stringify({ since: from, until: to }));
+    let url: string | null =
+      `https://graph.facebook.com/v19.0/${acc}/insights?level=campaign&time_increment=1` +
+      `&fields=campaign_id,campaign_name,spend,actions,action_values&time_range=${range}&limit=500&access_token=${encodeURIComponent(token)}`;
+    const out: CampaignDay[] = [];
+    for (let i = 0; url && i < 30; i++) {
+      const r: Response = await fetch(url, { headers: { "user-agent": UA }, cache: "no-store" });
+      if (!r.ok) throw new Error(`Meta: error HTTP ${r.status}`);
+      const d = await r.json();
+      for (const row of d.data || []) {
+        const pick = (arr: any[] | undefined) => {
+          const list = arr || [];
+          const hit = list.find((a) => a.action_type === "omni_purchase") || list.find((a) => a.action_type === "purchase");
+          return hit ? Number(hit.value) || 0 : 0;
+        };
+        out.push({
+          channel: "meta",
+          id: String(row.campaign_id),
+          name: String(row.campaign_name || "Campaña"),
+          day: row.date_start,
+          spend: Number(row.spend) || 0,
+          purchases: pick(row.actions),
+          value: pick(row.action_values),
+        });
+      }
+      url = d.paging?.next || null;
+    }
+    return out;
+  });
+}
+
 // ---------- Google Ads ----------
 let gToken: { token: string; exp: number } | null = null;
 
@@ -312,6 +373,70 @@ export function fetchGoogleDays(from: string, to: string): Promise<AdDay[]> {
       }
     }
     return [...byDay.values()];
+  });
+}
+
+/** Gasto y conversiones por campaña y día (Google). */
+export function fetchGoogleCampaigns(from: string, to: string): Promise<CampaignDay[]> {
+  return cached(`googlec:${from}:${to}`, async () => {
+    const cid = (process.env.GOOGLE_ADS_CUSTOMER_ID || "").replace(/\D/g, "");
+    const dev = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
+    if (!cid) throw new Error("Google: faltan las claves");
+    const token = await googleToken();
+    const query =
+      "SELECT campaign.id, campaign.name, segments.date, metrics.cost_micros, metrics.conversions, metrics.conversions_value " +
+      `FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}' AND metrics.cost_micros > 0`;
+    const r = await fetch(`https://googleads.googleapis.com/v23/customers/${cid}/googleAds:searchStream`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(dev ? { "developer-token": dev } : {}),
+        "login-customer-id": process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID?.replace(/\D/g, "") || cid,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ query }),
+      cache: "no-store",
+    });
+    if (!r.ok) throw new Error(`Google: error HTTP ${r.status}`);
+    const d = await r.json();
+    const out: CampaignDay[] = [];
+    for (const batch of d || [])
+      for (const row of batch.results || [])
+        out.push({
+          channel: "google",
+          id: String(row.campaign?.id),
+          name: String(row.campaign?.name || "Campaña"),
+          day: row.segments?.date,
+          spend: Number(row.metrics?.costMicros || 0) / 1e6,
+          purchases: Number(row.metrics?.conversions || 0),
+          value: Number(row.metrics?.conversionsValue || 0),
+        });
+    return out;
+  });
+}
+
+/** Comisiones reales de Shopify Payments (transacciones del saldo). Necesita el permiso read_shopify_payments_payouts. */
+export function fetchPaymentFees(startMs: number, endMs: number): Promise<{ day: string; fee: number }[]> {
+  return cached(`fees:${startMs}:${endMs}`, async () => {
+    const token = await shopifyToken();
+    let url: string | null =
+      `https://${SHOP()}/admin/api/${SHOPIFY_API}/shopify_payments/balance/transactions.json?limit=250` +
+      `&processed_at_min=${new Date(startMs).toISOString()}&processed_at_max=${new Date(endMs).toISOString()}`;
+    const out: { day: string; fee: number }[] = [];
+    for (let i = 0; url && i < 80; i++) {
+      const r: Response = await fetch(url, { headers: { "x-shopify-access-token": token, "user-agent": UA }, cache: "no-store" });
+      if (!r.ok) throw safeError("Shopify Payments", r.status);
+      const d = await r.json();
+      for (const t of d.transactions || []) {
+        const ms = Date.parse(t.processed_at);
+        if (!(ms >= startMs && ms < endMs)) continue;
+        out.push({ day: madridDay(new Date(ms)), fee: Number(t.fee) || 0 });
+      }
+      const link = r.headers.get("link") || "";
+      const next = link.split(",").find((p) => p.includes('rel="next"'));
+      url = next ? (next.match(/<([^>]+)>/)?.[1] ?? null) : null;
+    }
+    return out;
   });
 }
 

@@ -8,6 +8,7 @@ export type Settings = {
   autonomosMes: number; // cuota de autónomos (€/mes)
   shopifyMes: number; // cuota Shopify (€/mes)
   otrosMes: number; // otros gastos fijos (€/mes)
+  objetivoMes: number; // beneficio que quieres sacar al mes (€); 0 = sin objetivo
   pct130: number; // 0 = tramos de Navarra (6/12/18/24 %); >0 fuerza ese % en el modelo 130
 };
 
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autonomosMes: 89,
   shopifyMes: 0,
   otrosMes: 0,
+  objetivoMes: 0,
   pct130: 0,
 };
 
@@ -30,6 +32,7 @@ const LIMITS: Record<keyof Settings, [number, number]> = {
   autonomosMes: [0, 2000],
   shopifyMes: [0, 2000],
   otrosMes: [0, 20000],
+  objetivoMes: [0, 1000000],
   pct130: [0, 30],
 };
 

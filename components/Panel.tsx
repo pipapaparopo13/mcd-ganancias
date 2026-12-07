@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
-import type { AdsSummary, DayPoint, Money, ShopView } from "@/lib/finance";
+import type { AdsSummary, CampaignView, DayPoint, Money, ShopView } from "@/lib/finance";
 import Contabilidad from "@/components/Contabilidad";
 
 type Data = {
@@ -13,6 +13,9 @@ type Data = {
   daily: DayPoint[];
   ads: { meta: AdsSummary; google: AdsSummary; metaPrev: AdsSummary; googlePrev: AdsSummary };
   shop: ShopView;
+  campaigns: CampaignView[];
+  realFees: boolean;
+  forecast: { daysInMonth: number; elapsedDays: number; profit: number; revenue: number } | null;
   errors: string[];
   demo: boolean;
 };
@@ -208,7 +211,7 @@ export default function Panel() {
       )}
 
       <main aria-busy={loading}>
-        {tab === "dinero" && data && <Dinero d={data} pkey={period} />}
+        {tab === "dinero" && data && <Dinero d={data} pkey={period} objetivo={settings.objetivoMes} />}
         {tab === "resumen" && data && <Resumen d={data} />}
         {tab === "tienda" && data && <Tienda d={data} />}
         {tab === "marketing" && data && <Marketing d={data} />}
@@ -250,7 +253,7 @@ function Delta({ cur, prev, label, invert = false }: { cur: number; prev: number
   );
 }
 
-function Dinero({ d, pkey }: { d: Data; pkey: PKey }) {
+function Dinero({ d, pkey, objetivo }: { d: Data; pkey: PKey; objetivo: number }) {
   const m = d.money;
   const gastos = m.cogs + m.fees + m.ads + m.fixed;
   const win = m.profit >= 0;
@@ -285,6 +288,11 @@ function Dinero({ d, pkey }: { d: Data; pkey: PKey }) {
           </span>
         </div>
       </section>
+
+      <div className="grid two">
+        <Hucha />
+        {d.forecast && <Objetivo profit={m.profit} f={d.forecast} objetivo={objetivo} />}
+      </div>
 
       <section className="card in in-1 eq" aria-label="Cuenta">
         <span>
@@ -362,7 +370,7 @@ function Dinero({ d, pkey }: { d: Data; pkey: PKey }) {
           </div>
           <div className="rows">
             <Cost l="− Coste producto (sin IVA, deducible)" v={m.cogs} base={m.netRevenue} d={`Printful · facturado ${money(m.printfulGross)} IVA incl.`} />
-            <Cost l="− Comisiones de pago" v={m.fees} base={m.netRevenue} d={`${m.orders} pedidos`} />
+            <Cost l="− Comisiones de pago" v={m.fees} base={m.netRevenue} d={d.realFees ? "reales de Shopify Payments" : `${m.orders} pedidos · estimadas`} />
             <Cost l="− Publicidad" v={m.ads} base={m.netRevenue} d={`Meta ${money(m.adsMeta)} · Google ${money(m.adsGoogle)}`} />
             <Cost
               l="− Costes fijos"
@@ -381,6 +389,80 @@ function Dinero({ d, pkey }: { d: Data; pkey: PKey }) {
         </section>
       )}
     </div>
+  );
+}
+
+type Imp = { ok: boolean; periodo: { year: number; tri: number }; f69: { resultado: number }; m130: { aIngresar: number } };
+
+/** Plazo de presentación en Navarra: día 20 del mes siguiente; el 4.º trimestre, hasta el 30 de enero (F69) y 31 (130). */
+function plazo(year: number, tri: number) {
+  if (tri === 4) return `${year + 1}-01-30`;
+  return `${year}-${String(tri * 3 + 1).padStart(2, "0")}-20`;
+}
+
+function Hucha() {
+  const [imp, setImp] = useState<Imp | null>(null);
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    const t = todayMadrid();
+    const year = Number(t.slice(0, 4));
+    const tri = Math.floor((Number(t.slice(5, 7)) - 1) / 3) + 1;
+    fetch(`/api/contabilidad/impuestos?anio=${year}&trimestre=${tri}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (j?.ok ? setImp(j) : setOff(true)))
+      .catch(() => setOff(true));
+  }, []);
+  if (off) return null;
+  if (!imp) return <section className="card in"><p className="lbl">Hucha de Hacienda</p><p className="sub">Calculando…</p></section>;
+  const iva = Math.max(0, imp.f69.resultado);
+  const irpf = Math.max(0, imp.m130.aIngresar);
+  const total = iva + irpf;
+  const limite = plazo(imp.periodo.year, imp.periodo.tri);
+  const dias = Math.max(0, Math.round((Date.parse(limite + "T12:00:00Z") - Date.parse(todayMadrid() + "T12:00:00Z")) / 86400000));
+  return (
+    <section className="card in">
+      <div className="hero-top">
+        <p className="lbl">Hucha de Hacienda · {imp.periodo.tri}.º trimestre</p>
+        <span className="badge">{dias} días</span>
+      </div>
+      <div className="big2 num" style={{ fontSize: 40, fontWeight: 700, margin: "8px 0 2px" }}>{money(total)}</div>
+      <span className="sub">Apártalo: no es tuyo. Plazo hasta el {dd(limite)}.</span>
+      <div className="rows">
+        <div className="row"><span className="l">IVA (F69) hasta hoy</span><span className="p" /><span className="v">{money(iva)}</span></div>
+        <div className="row"><span className="l">IRPF (130) hasta hoy</span><span className="p" /><span className="v">{money(irpf)}</span></div>
+      </div>
+      <p className="note" style={{ marginTop: 10 }}>Sale del libro de Contabilidad. Pulsa Sincronizar allí si falta algo reciente.</p>
+    </section>
+  );
+}
+
+function Objetivo({ profit, f, objetivo }: { profit: number; f: { daysInMonth: number; elapsedDays: number; profit: number; revenue: number }; objetivo: number }) {
+  const pctDone = objetivo > 0 ? Math.min(100, Math.max(0, (profit / objetivo) * 100)) : 0;
+  const ok = objetivo > 0 ? f.profit >= objetivo : f.profit >= 0;
+  return (
+    <section className="card in">
+      <div className="hero-top">
+        <p className="lbl">¿Cómo voy este mes?</p>
+        <span className={`badge ${ok ? "good" : "bad"}`}>{objetivo > 0 ? (ok ? "Vas a llegar" : "No llegas a este ritmo") : ok ? "En positivo" : "En negativo"}</span>
+      </div>
+      <div className={`big2 num ${f.profit >= 0 ? "good" : "bad"}`} style={{ fontSize: 40, fontWeight: 700, margin: "8px 0 2px" }}>{money(f.profit)}</div>
+      <span className="sub">beneficio previsto a final de mes a este ritmo (día {Math.ceil(f.elapsedDays)} de {f.daysInMonth})</span>
+      {objetivo > 0 ? (
+        <>
+          <div className="bar" style={{ marginTop: 14 }} aria-hidden="true">
+            <span style={{ width: `${pctDone}%`, background: "var(--green)" }} />
+          </div>
+          <div className="rows">
+            <div className="row"><span className="l">Llevas</span><span className="p">{n1.format(pctDone)} %</span><span className="v">{money(profit)}</span></div>
+            <div className="row"><span className="l">Objetivo</span><span className="p" /><span className="v">{money(objetivo)}</span></div>
+            <div className="row"><span className="l">Te falta</span><span className="p" /><span className="v">{money(Math.max(0, objetivo - profit))}</span></div>
+          </div>
+        </>
+      ) : (
+        <p className="note" style={{ marginTop: 10 }}>Pon un objetivo de beneficio mensual en Ajustes y verás la barra de progreso.</p>
+      )}
+      <p className="note" style={{ marginTop: 6 }}>Ventas previstas: {money(f.revenue)}</p>
+    </section>
   );
 }
 
@@ -537,7 +619,8 @@ function Tienda({ d }: { d: Data }) {
       </div>
       <div className="grid two">
         <section className="card">
-          <p className="lbl">Lo que más se vende</p>
+          <p className="lbl">Lo que más se vende y lo que deja</p>
+          <p className="sub">Deja = venta sin IVA − Printful − comisión − su parte de publicidad. En rojo, los que pierden dinero.</p>
           {s.topProducts.length === 0 ? (
             <p className="sub">Sin ventas en este periodo.</p>
           ) : (
@@ -552,9 +635,16 @@ function Tienda({ d }: { d: Data }) {
                     </span>
                   </span>
                   <span className="v">
-                    <span className="t">{p.qty} uds</span>
+                    <span className="t">{p.qty} uds · {money(p.revenue)}</span>
                     <br />
-                    <span className="s">{money(p.revenue)}</span>
+                    {p.margin !== null ? (
+                      <span className={`s ${p.margin < 0 ? "bad" : "good"}`}>
+                        deja {money(p.margin)}
+                        {p.marginPct !== null ? ` (${n1.format(p.marginPct)} %)` : ""}
+                      </span>
+                    ) : (
+                      <span className="s">sin coste de Printful</span>
+                    )}
                   </span>
                 </li>
               ))}
@@ -589,6 +679,7 @@ function Tienda({ d }: { d: Data }) {
           )}
         </section>
       </div>
+      <Clientes c={s.customers} />
       {(s.countries.length > 1 || s.unmatchedPrintful > 0) && (
         <p className="note">
           {s.countries.length > 1 && `Por país: ${s.countries.map((c) => `${c.code} ${c.orders}`).join(" · ")}. `}
@@ -599,7 +690,84 @@ function Tienda({ d }: { d: Data }) {
   );
 }
 
+const FUENTE: Record<string, string> = { meta: "Anuncios de Meta", google: "Google", instagram: "Instagram (sin anuncio)", tiktok: "TikTok", directo: "Directo o desconocido", otros: "Otros" };
+
+function Clientes({ c }: { c: ShopView["customers"] }) {
+  const maxRev = Math.max(1, ...c.sources.map((x) => x.revenue));
+  return (
+    <div className="grid two">
+      <section className="card">
+        <p className="lbl">Clientes</p>
+        <div className="rows">
+          <div className="row"><span className="l">Compradores</span><span className="p" /><span className="v">{c.buyers}</span></div>
+          <div className="row"><span className="l">Nuevos</span><span className="p">{pct(c.newBuyers, c.buyers)}</span><span className="v">{c.newBuyers}</span></div>
+          <div className="row"><span className="l">Repiten (ya habían comprado o estaban registrados)</span><span className="p">{pct(c.returning, c.buyers)}</span><span className="v">{c.returning}</span></div>
+          <div className="row"><span className="l">Compraron 2 o más veces en el periodo</span><span className="p" /><span className="v">{c.repeatInPeriod}</span></div>
+          <div className="row total"><span className="l">Gasto medio por cliente</span><span className="p" /><span className="v">{money(c.valuePerBuyer)}</span></div>
+        </div>
+      </section>
+      <section className="card">
+        <p className="lbl">De dónde llegan</p>
+        <p className="sub">Según el enlace por el que entraron a la tienda</p>
+        <ul className="list">
+          {c.sources.map((x, i) => (
+            <li key={x.key} style={{ gridTemplateColumns: "1fr auto" }}>
+              <span>
+                <span className="t">{FUENTE[x.key] || x.key}</span>
+                <span className="mini" aria-hidden="true">
+                  <span style={{ width: `${(x.revenue / maxRev) * 100}%`, animationDelay: `${i * 50}ms` }} />
+                </span>
+              </span>
+              <span className="v">
+                <span className="t">{money(x.revenue)}</span>
+                <br />
+                <span className="s">{x.orders} pedidos</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 /* ---------- Marketing ---------- */
+
+function Campanas({ list }: { list: CampaignView[] }) {
+  if (!list.length) return null;
+  const alerts = list.filter((c) => c.alert);
+  return (
+    <section className="card">
+      <p className="lbl">Campañas</p>
+      <p className="sub">Beneficio = lo que dejan sus ventas (margen medio del periodo) menos lo gastado. Ventas según cada plataforma.</p>
+      {alerts.length > 0 && (
+        <p className="alert" role="status" style={{ marginTop: 12 }}>
+          Gastando sin vender en los últimos 3 días: {alerts.map((a) => `${a.name} (${money(a.last3Spend)})`).join(" · ")}
+        </p>
+      )}
+      <ul className="list">
+        {list.map((c) => (
+          <li key={c.channel + c.id} style={{ gridTemplateColumns: "1fr auto" }}>
+            <span>
+              <span className="t">{c.name}</span> <span className="s">{c.channel === "meta" ? "Meta" : "Google"}</span>
+              {c.alert && <span className="badge bad" style={{ marginLeft: 8 }}>sin ventas 3 días</span>}
+              <br />
+              <span className="s">
+                gastado {money(c.spend)} · {n1.format(c.purchases)} compras · ROAS {c.roas === null ? "–" : n1.format(c.roas)}
+              </span>
+            </span>
+            <span className="v">
+              <span className={`t ${c.profit < 0 ? "bad" : "good"}`}>{money(c.profit)}</span>
+              <br />
+              <span className="s">{c.profitPerEuro === null ? "–" : `${n1.format(c.profitPerEuro)} € por € gastado`}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 
 function Marketing({ d }: { d: Data }) {
   const m = d.money;
@@ -617,6 +785,7 @@ function Marketing({ d }: { d: Data }) {
         <Channel name="Meta Ads" s={d.ads.meta} prev={d.ads.metaPrev} />
         <Channel name="Google Ads" s={d.ads.google} prev={d.ads.googlePrev} />
       </div>
+      <Campanas list={d.campaigns || []} />
       <p className="note">Compras y valor según cada plataforma: se solapan entre ellas. El beneficio real está en Dinero.</p>
       {d.daily.length > 1 && (
         <section className="card">
@@ -682,6 +851,7 @@ function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (
       ["autonomosMes", "Cuota de autónomos (€ al mes)"],
       ["shopifyMes", "Shopify (€ al mes)"],
       ["otrosMes", "Otros gastos fijos (€ al mes)"],
+      ["objetivoMes", "Objetivo de beneficio al mes (€)"],
       ["pct130", "Modelo 130: % fijo (0 = tramos de Navarra)"],
     ],
     []

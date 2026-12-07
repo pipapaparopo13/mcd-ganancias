@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { resolvePeriod, windowBounds, type PeriodKey } from "@/lib/periods";
 import { parseSettings } from "@/lib/settings";
-import { fetchGoogleDays, fetchMetaDays, fetchPrintfulOrders, fetchProductImages, fetchShopifyOrders } from "@/lib/sources";
-import { adsSummary, computeMoney, dailySeries, shopView, type Inputs } from "@/lib/finance";
+import { fetchGoogleCampaigns, fetchGoogleDays, fetchMetaCampaigns, fetchMetaDays, fetchPaymentFees, fetchPrintfulOrders, fetchProductImages, fetchShopifyOrders, type CampaignDay } from "@/lib/sources";
+import { addDays, madridDay } from "@/lib/tz";
+import { adsSummary, campaignsView, computeMoney, dailySeries, monthForecast, shopView, type Inputs } from "@/lib/finance";
 import { clearCache } from "@/lib/cache";
-import { demoInputs } from "@/lib/demo";
+import { demoCampaigns, demoInputs } from "@/lib/demo";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -23,25 +24,43 @@ export async function GET(req: Request) {
   const endMs = windowBounds(spec.current).endMs;
 
   const errors: string[] = [];
+  const todayKey = madridDay(now);
+  // Campañas: el periodo y además los 3 últimos días (para avisar de las que gastan sin vender)
+  const cFrom = [spec.current.from, addDays(todayKey, -2)].sort()[0];
+  const cTo = [spec.current.to, todayKey].sort()[1];
   let inputs: Inputs;
+  let campaigns: CampaignDay[] = [];
+  let realFees = false;
   if (process.env.DEMO === "1") {
     inputs = demoInputs(now);
+    campaigns = demoCampaigns(now);
   } else {
-    const [shop, pf, meta, google] = await Promise.allSettled([
+    const [shop, pf, meta, google, mc, gc, fees] = await Promise.allSettled([
       fetchShopifyOrders(startMs, endMs),
       fetchPrintfulOrders(startMs),
       fetchMetaDays(spec.previous.from, spec.current.to),
       fetchGoogleDays(spec.previous.from, spec.current.to),
+      fetchMetaCampaigns(cFrom, cTo),
+      fetchGoogleCampaigns(cFrom, cTo),
+      fetchPaymentFees(startMs, endMs),
     ]);
+    if (mc.status === "fulfilled") campaigns.push(...mc.value);
+    if (gc.status === "fulfilled") campaigns.push(...gc.value);
     const val = <T,>(r: PromiseSettledResult<T>, fallback: T) => {
       if (r.status === "fulfilled") return r.value;
       errors.push(r.reason instanceof Error ? r.reason.message : "Error desconocido");
       return fallback;
     };
     inputs = { orders: val(shop, []), printful: val(pf, []), meta: val(meta, []), google: val(google, []) };
+    // Comisiones reales solo si Shopify da permiso y hay transacciones
+    if (fees.status === "fulfilled" && fees.value.length > 0) {
+      inputs.realFees = fees.value;
+      realFees = true;
+    }
   }
+  const money = computeMoney(inputs, spec.current, settings, now);
 
-  const shop = shopView(inputs, spec.current, settings);
+  const shop = shopView(inputs, spec.current, settings, money.ads);
   if (process.env.DEMO === "1") {
     shop.topProducts.forEach((p, i) => (p.image = `/demo/${i % 4}.jpg`));
   } else {
@@ -57,7 +76,7 @@ export async function GET(req: Request) {
     generatedAt: now.toISOString(),
     period: { key: spec.key, label: spec.label, compareLabel: spec.compareLabel, current: spec.current, previous: spec.previous },
     settings,
-    money: computeMoney(inputs, spec.current, settings, now),
+    money,
     previous: computeMoney(inputs, spec.previous, settings, now),
     daily: dailySeries(inputs, spec.current, settings, now),
     ads: {
@@ -67,6 +86,9 @@ export async function GET(req: Request) {
       googlePrev: adsSummary(inputs.google, "google", spec.previous),
     },
     shop,
+    campaigns: campaignsView(campaigns, spec.current, money, todayKey),
+    realFees,
+    forecast: spec.key === "month" ? monthForecast(money.profit, money.revenue, todayKey, now) : null,
     errors,
     demo: process.env.DEMO === "1",
   };
