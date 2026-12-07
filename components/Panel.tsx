@@ -607,6 +607,7 @@ function Resumen({ d }: { d: Data }) {
 
 function Tienda({ d }: { d: Data }) {
   const s = d.shop;
+  const [allOrders, setAllOrders] = useState(false);
   const m = d.money;
   const maxQty = Math.max(1, ...s.topProducts.map((p) => p.qty));
   return (
@@ -658,7 +659,7 @@ function Tienda({ d }: { d: Data }) {
             <p className="sub">Sin pedidos en este periodo.</p>
           ) : (
             <ul className="list">
-              {s.recent.map((o) => (
+              {(allOrders ? s.recent : s.recent.slice(0, 15)).map((o) => (
                 <li key={o.name} style={{ gridTemplateColumns: "1fr auto" }}>
                   <span>
                     <span className="t">{o.name}</span> <span className="s">{o.country}</span>
@@ -676,6 +677,11 @@ function Tienda({ d }: { d: Data }) {
                 </li>
               ))}
             </ul>
+          )}
+          {s.recent.length > 15 && (
+            <button className="btn" style={{ marginTop: 12 }} onClick={() => setAllOrders(!allOrders)}>
+              {allOrders ? "Ver menos" : `Ver los ${s.recent.length} pedidos`}
+            </button>
           )}
         </section>
       </div>
