@@ -255,7 +255,8 @@ export default function Contabilidad({ settings }: { settings: Settings }) {
       <section className="card">
         <p className="lbl">Añadir un gasto con su factura</p>
         <p className="sub">Para todo lo que no llega solo: material, envíos, gestoría, móvil, software…</p>
-        <form className="form" onSubmit={addGasto} style={{ maxWidth: "none", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+        <LeerTicket formId="form-gasto" />
+        <form id="form-gasto" className="form" onSubmit={addGasto} style={{ maxWidth: "none", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
           <label className="field"><span>Fecha de la factura</span><input name="fecha" type="date" required /></label>
           <label className="field"><span>Proveedor</span><input name="proveedor" required /></label>
           <label className="field"><span>NIF del proveedor</span><input name="nif" /></label>
@@ -401,5 +402,59 @@ function Fijos({ onChange }: { onChange: () => void }) {
       </form>
       {msg && <p className="note" style={{ marginTop: 8 }}>{msg}</p>}
     </section>
+  );
+}
+
+/** Botón para hacer una foto del ticket (o subir el PDF) y rellenar el formulario solo. */
+function LeerTicket({ formId }: { formId: string }) {
+  const [on, setOn] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    fetch("/api/contabilidad/leer-ticket", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => setOn(!!j.enabled))
+      .catch(() => {});
+  }, []);
+  if (!on) return null;
+  async function read(file: File) {
+    setBusy(true);
+    setMsg("Leyendo el ticket…");
+    const fd = new FormData();
+    fd.set("archivo", file);
+    const r = await fetch("/api/contabilidad/leer-ticket", { method: "POST", body: fd }).then((x) => x.json()).catch(() => ({ ok: false, error: "Sin conexión" }));
+    setBusy(false);
+    if (!r.ok) return setMsg(r.error || "No se ha podido leer");
+    const form = document.getElementById(formId) as HTMLFormElement | null;
+    if (!form) return;
+    const t = r.ticket;
+    const set = (name: string, v: string) => {
+      const el = form.elements.namedItem(name) as HTMLInputElement | null;
+      if (el && v) el.value = v;
+    };
+    set("fecha", /^\d{4}-\d{2}-\d{2}$/.test(t.fecha) ? t.fecha : "");
+    set("proveedor", t.proveedor);
+    set("nif", t.nif);
+    set("numero", t.numero);
+    set("concepto", t.concepto);
+    set("base", t.base ? String(t.base) : "");
+    set("tipo_iva", String(t.tipo_iva ?? ""));
+    // La misma foto queda adjunta como factura
+    const fileInput = form.elements.namedItem("archivo") as HTMLInputElement | null;
+    if (fileInput) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.files = dt.files;
+    }
+    setMsg(`Leído: total ${t.total} €. Revisa los datos y pulsa «Guardar gasto».`);
+  }
+  return (
+    <div style={{ marginTop: 14, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+      <label className="solid" style={{ cursor: "pointer" }}>
+        {busy ? "Leyendo…" : "Hacer foto del ticket"}
+        <input type="file" accept="image/*,application/pdf" hidden disabled={busy} onChange={(e) => e.target.files?.[0] && read(e.target.files[0])} />
+      </label>
+      {msg && <span className="sub">{msg}</span>}
+    </div>
   );
 }

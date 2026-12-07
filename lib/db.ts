@@ -76,6 +76,7 @@ export async function migrate() {
       activo boolean not null default true,
       creado timestamptz not null default now()
     )`;
+  await db`create table if not exists config (clave text primary key, valor text not null)`;
   migrated = true;
 }
 

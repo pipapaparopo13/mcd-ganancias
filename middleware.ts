@@ -5,7 +5,7 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (pathname === "/login" || pathname === "/api/login") return NextResponse.next();
   // El cron de Vercel entra con su propia clave (se comprueba en la ruta)
-  if (pathname === "/api/contabilidad/sincronizar" && req.method === "GET" && req.headers.get("authorization")) return NextResponse.next();
+  if ((pathname === "/api/contabilidad/sincronizar" || pathname === "/api/avisos/diario") && req.method === "GET" && req.headers.get("authorization")) return NextResponse.next();
   // Solo para probar en el propio ordenador con datos inventados
   if (process.env.DEMO === "1" && req.nextUrl.hostname === "localhost") return NextResponse.next();
 

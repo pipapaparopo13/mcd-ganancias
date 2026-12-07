@@ -892,6 +892,42 @@ function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (
           <button className="btn" onClick={onLogout}>Cerrar sesión</button>
         </div>
       </section>
+      <Avisos />
     </div>
+  );
+}
+
+function Avisos() {
+  const [st, setSt] = useState<{ bot: boolean; linked: boolean } | null>(null);
+  const [msg, setMsg] = useState("");
+  const load = () =>
+    fetch("/api/avisos/vincular", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => j.ok && setSt({ bot: j.bot, linked: j.linked }))
+      .catch(() => {});
+  useEffect(() => {
+    load();
+  }, []);
+  async function link() {
+    setMsg("Probando…");
+    const r = await fetch("/api/avisos/vincular", { method: "POST" }).then((x) => x.json()).catch(() => ({ ok: false, error: "Sin conexión" }));
+    setMsg(r.ok ? "Mensaje de prueba enviado. Mira Telegram." : r.error || "Error");
+    load();
+  }
+  return (
+    <section className="card">
+      <div className="hero-top">
+        <p className="lbl">Avisos al móvil (Telegram)</p>
+        {st && <span className={`badge ${st.linked ? "good" : ""}`}>{st.linked ? "Activados" : st.bot ? "Falta vincular" : "Sin configurar"}</span>}
+      </div>
+      <p className="sub">Cada mañana a las 9: lo que ganaste ayer, campañas que gastan sin vender y, en época de impuestos, cuánto toca pagar y los días que quedan.</p>
+      {st && !st.bot && <p className="note" style={{ marginTop: 10 }}>Falta crear el bot. Te lo explico en el chat.</p>}
+      {st?.bot && (
+        <div style={{ marginTop: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <button className="btn" onClick={link}>{st.linked ? "Enviar prueba" : "Vincular mi Telegram"}</button>
+          {msg && <span className="sub">{msg}</span>}
+        </div>
+      )}
+    </section>
   );
 }
