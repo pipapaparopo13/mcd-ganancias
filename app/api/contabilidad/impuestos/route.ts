@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const year = Number(q.get("anio"));
   const tri = Number(q.get("trimestre"));
-  const pct = Math.min(30, Math.max(0, Number(q.get("pct130") ?? 20) || 20));
+  const pct = Math.min(30, Math.max(0, Number(q.get("pct130") ?? 0) || 0));
   if (!(year > 2000 && year < 2100) || ![1, 2, 3, 4].includes(tri)) return bad("Año o trimestre no válido");
   await migrate();
   const { from, to } = quarterRange(year, tri);

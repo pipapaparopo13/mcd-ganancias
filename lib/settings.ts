@@ -8,7 +8,7 @@ export type Settings = {
   autonomosMes: number; // cuota de autónomos (€/mes)
   shopifyMes: number; // cuota Shopify (€/mes)
   otrosMes: number; // otros gastos fijos (€/mes)
-  pct130: number; // % del pago fraccionado del IRPF (modelo 130)
+  pct130: number; // 0 = tramos de Navarra (6/12/18/24 %); >0 fuerza ese % en el modelo 130
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autonomosMes: 89,
   shopifyMes: 0,
   otrosMes: 0,
-  pct130: 20,
+  pct130: 0,
 };
 
 export const SETTINGS_COOKIE = "mcd_ajustes";

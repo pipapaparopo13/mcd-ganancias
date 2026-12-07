@@ -682,7 +682,7 @@ function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (
       ["autonomosMes", "Cuota de autónomos (€ al mes)"],
       ["shopifyMes", "Shopify (€ al mes)"],
       ["otrosMes", "Otros gastos fijos (€ al mes)"],
-      ["pct130", "Modelo 130: % del rendimiento"],
+      ["pct130", "Modelo 130: % fijo (0 = tramos de Navarra)"],
     ],
     []
   );

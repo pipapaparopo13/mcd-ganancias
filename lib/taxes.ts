@@ -43,29 +43,60 @@ export function f69(rows: Apunte[]): F69 {
   return { devengadoGeneral, devengadoIsp, totalDevengado, deducibleInterior, deducibleIsp, totalDeducible, resultado: r2(totalDevengado - totalDeducible), avisos };
 }
 
-export type M130 = { ingresos: number; gastos: number; rendimiento: number; pct: number; cuota: number; pagosAnteriores: number; aIngresar: number };
+export type M130 = {
+  ingresos: number;
+  gastos: number;
+  rendimiento: number;
+  reduccion: number; // 5 % en estimación directa simplificada (EDS)
+  reducido: number;
+  anualizado: number;
+  pct: number;
+  cuota: number;
+  pagosAnteriores: number;
+  aIngresar: number;
+};
 
-/** Pago fraccionado del IRPF: % del rendimiento acumulado del año, menos lo ya pagado en trimestres anteriores. */
-export function m130(yearRows: Apunte[], q: number, year: number, pct: number): M130 {
-  const upto = (qq: number) => {
+/** Tramos de Navarra (guía del modelo 130, Hacienda Foral) sobre el rendimiento elevado al año. */
+export function tramo130(anual: number): number {
+  if (anual > 36000) return 24;
+  if (anual > 24000) return 18;
+  if (anual > 12000) return 12;
+  if (anual >= 6500) return 6;
+  return 0; // la guía no da % por debajo de 6.500 €: se toma 0 y se avisa
+}
+
+/**
+ * Modelo 130 de Navarra, modalidad segunda: rendimiento acumulado del año hasta el trimestre,
+ * menos la reducción del 5 % de EDS, elevado al año para elegir el tramo; se resta lo ya pagado este año.
+ * pctFijo > 0 fuerza un porcentaje (la casilla 6 se puede subir a mano).
+ */
+export function m130(yearRows: Apunte[], q: number, year: number, pctFijo = 0): M130 {
+  const calc = (qq: number) => {
     const { to } = quarterRange(year, qq);
     const xs = yearRows.filter((a) => a.fecha <= to);
     const ingresos = xs.filter((a) => a.tipo === "venta").reduce((s, a) => s + a.base, 0);
     // Gastos deducibles sin IVA (el IVA deducible no es gasto)
     const gastos = xs.filter((a) => a.tipo !== "venta" && a.deducible).reduce((s, a) => s + a.base, 0);
     const rend = ingresos - gastos;
-    return { ingresos, gastos, rend, cuota: Math.max(0, (rend * pct) / 100) };
+    const reduccion = rend > 0 ? rend * 0.05 : 0;
+    const reducido = rend - reduccion;
+    const anualizado = (reducido * 4) / qq;
+    const pct = pctFijo > 0 ? pctFijo : tramo130(anualizado);
+    return { ingresos, gastos, rend, reduccion, reducido, anualizado, pct, cuota: Math.max(0, (reducido * pct) / 100) };
   };
-  const cur = upto(q);
   let paid = 0;
-  for (let k = 1; k < q; k++) paid = Math.max(paid, upto(k).cuota); // lo pagado hasta el trimestre anterior (acumulado)
+  for (let k = 1; k < q; k++) paid += Math.max(0, r2(calc(k).cuota) - paid);
+  const c = calc(q);
   return {
-    ingresos: r2(cur.ingresos),
-    gastos: r2(cur.gastos),
-    rendimiento: r2(cur.rend),
-    pct,
-    cuota: r2(cur.cuota),
+    ingresos: r2(c.ingresos),
+    gastos: r2(c.gastos),
+    rendimiento: r2(c.rend),
+    reduccion: r2(c.reduccion),
+    reducido: r2(c.reducido),
+    anualizado: r2(c.anualizado),
+    pct: c.pct,
+    cuota: r2(c.cuota),
     pagosAnteriores: r2(paid),
-    aIngresar: r2(Math.max(0, cur.cuota - paid)),
+    aIngresar: r2(Math.max(0, c.cuota - paid)),
   };
 }

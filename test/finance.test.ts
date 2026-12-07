@@ -82,3 +82,20 @@ test("ajustes raros se ignoran", () => {
   assert.deepEqual(parseSettings("no-json"), DEFAULT_SETTINGS);
   void addDays;
 });
+
+import { m130, tramo130 } from "../lib/taxes";
+test("130 Navarra: tramos y pagos anteriores", () => {
+  assert.equal(tramo130(6000), 0);
+  assert.equal(tramo130(6500), 6);
+  assert.equal(tramo130(20000), 12);
+  assert.equal(tramo130(40000), 24);
+  const row = (fecha: string, tipo: "venta" | "gasto", base: number) =>
+    ({ id: 0, fecha, tipo, origen: "x", ref: fecha + tipo, numero: null, contraparte: null, nif: null, pais: null, concepto: null, base, tipo_iva: 21, cuota_iva: 0, total: base, regimen: "general", deducible: true, estimado: false, archivo_url: null, notas: null }) as const;
+  const rows = [row("2026-02-01", "venta", 5000), row("2026-02-02", "gasto", 1000), row("2026-05-01", "venta", 5000), row("2026-05-02", "gasto", 1000)];
+  const q1 = m130([...rows], 1, 2026); // 4000 → 3800 reducido, anual 15200 → 12 %
+  assert.equal(q1.pct, 12);
+  assert.equal(q1.cuota, 456);
+  const q2 = m130([...rows], 2, 2026); // 8000 → 7600, anual 15200 → 12 % = 912, pagado 456
+  assert.equal(q2.pagosAnteriores, 456);
+  assert.equal(q2.aIngresar, 456);
+});

@@ -155,7 +155,9 @@ export default function Contabilidad({ settings }: { settings: Settings }) {
                 <Row l="Ingresos del año hasta el trimestre (sin IVA)" v={money(m.ingresos)} />
                 <Row l="Gastos deducibles del año" v={money(m.gastos)} />
                 <Row l="Rendimiento neto" v={money(m.rendimiento)} total />
-                <Row l={`${m.pct} % del rendimiento`} v={money(m.cuota)} />
+                <Row l="Reducción del 5 % (estimación directa simplificada)" v={`− ${money(m.reduccion)}`} />
+                <Row l="Rendimiento reducido" v={money(m.reducido)} p={`al año ${money(m.anualizado)}`} />
+                <Row l={`${m.pct} % (tramo de Navarra)`} v={money(m.cuota)} />
                 <Row l="Pagado en trimestres anteriores" v={`− ${money(m.pagosAnteriores)}`} />
                 <Row l="A ingresar este trimestre" v={money(m.aIngresar)} total />
               </div>
@@ -167,6 +169,7 @@ export default function Contabilidad({ settings }: { settings: Settings }) {
               <ul style={{ margin: "10px 0 0", paddingLeft: 18, color: "var(--tx-2)", display: "grid", gap: 6 }}>
                 {f.avisos.map((a) => <li key={a}>{a}</li>)}
                 {imp.cuentas.sinFactura > 0 && <li>Faltan {imp.cuentas.sinFactura} facturas de compras o gastos por adjuntar (PDF).</li>}
+                <li>Modelo 130, modalidad segunda (rendimiento del año en curso, tramos 6/12/18/24 % de Hacienda Foral). Si llevas más de 2 años de alta y no elegiste la segunda en el 1T, se aplica la primera (rendimiento de hace dos años): confírmalo antes de presentar. Plazo del 4T: hasta el 31 de enero.</li>
                 <li>Estos son borradores. Los presentas tú o tu gestoría en la sede de Hacienda Foral de Navarra.</li>
               </ul>
             </section>
