@@ -20,7 +20,7 @@ type Data = {
   demo: boolean;
 };
 
-type Tab = "dinero" | "resumen" | "tienda" | "marketing" | "contabilidad" | "ajustes";
+type Tab = "dinero" | "resumen" | "tienda" | "marketing" | "ideas" | "contabilidad" | "ajustes";
 type PKey = "today" | "week" | "month" | "quarter" | "range";
 
 const TABS: [Tab, string][] = [
@@ -28,6 +28,7 @@ const TABS: [Tab, string][] = [
   ["resumen", "Resumen"],
   ["tienda", "Tienda"],
   ["marketing", "Marketing"],
+  ["ideas", "Ideas"],
   ["contabilidad", "Contabilidad"],
   ["ajustes", "Ajustes"],
 ];
@@ -148,7 +149,7 @@ export default function Panel() {
   }
 
   const time = data ? new Date(data.generatedAt).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }) : "";
-  const showPeriod = tab !== "ajustes" && tab !== "contabilidad";
+  const showPeriod = tab !== "ajustes" && tab !== "contabilidad" && tab !== "ideas";
 
   return (
     <div className={`wrap ${loading ? "loading" : ""}`}>
@@ -215,6 +216,7 @@ export default function Panel() {
         {tab === "resumen" && data && <Resumen d={data} />}
         {tab === "tienda" && data && <Tienda d={data} />}
         {tab === "marketing" && data && <Marketing d={data} />}
+        {tab === "ideas" && <Ideas settings={settings} />}
         {tab === "contabilidad" && <Contabilidad settings={settings} />}
         {tab === "ajustes" && (
           <Ajustes
@@ -935,5 +937,67 @@ function Avisos() {
         </div>
       )}
     </section>
+  );
+}
+
+type IdeaT = { id: string; area: string; prioridad: 1 | 2 | 3; titulo: string; porque: string; accion: string };
+const PRIO: Record<number, [string, string]> = { 1: ["Hazlo ya", "bad"], 2: ["Esta semana", ""], 3: ["Cuando puedas", "good"] };
+
+function Ideas({ settings }: { settings: Settings }) {
+  const [ideas, setIdeas] = useState<IdeaT[] | null>(null);
+  const [fail, setFail] = useState(false);
+  const [done, setDone] = useState<string[]>([]);
+  const [area, setArea] = useState("Todas");
+  useEffect(() => {
+    setDone(load<string[]>("mcd.ideas.hechas", []));
+    fetch(`/api/ideas?ajustes=${encodeURIComponent(JSON.stringify(settings))}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => (j.ok ? setIdeas(j.ideas) : setFail(true)))
+      .catch(() => setFail(true));
+  }, [settings]);
+  const toggle = (id: string) => {
+    const next = done.includes(id) ? done.filter((x) => x !== id) : [...done, id];
+    setDone(next);
+    localStorage.setItem("mcd.ideas.hechas", JSON.stringify(next));
+  };
+  const areas = ["Todas", ...Array.from(new Set((ideas || []).map((i) => i.area)))];
+  const list = (ideas || []).filter((i) => area === "Todas" || i.area === area);
+  return (
+    <div className="stack">
+      <div className="pbar" style={{ marginTop: 0 }}>
+        <div>
+          <h2>Ideas para vender más</h2>
+          <p>Salen de tus datos de los últimos 30 días. Cada una dice de qué dato sale.</p>
+        </div>
+        {ideas && ideas.length > 0 && (
+          <div className="seg" role="group" aria-label="Tipo de idea">
+            {areas.map((a) => (
+              <button key={a} aria-pressed={area === a} onClick={() => setArea(a)}>{a}</button>
+            ))}
+          </div>
+        )}
+      </div>
+      {fail && <p className="alert">No se han podido preparar las ideas. Prueba en un momento.</p>}
+      {!ideas && !fail && <section className="card"><p className="sub">Estudiando tus ventas, productos y campañas…</p></section>}
+      {ideas && ideas.length === 0 && <section className="card"><p className="sub">Nada urgente ahora mismo: todo va en línea con el mes pasado.</p></section>}
+      <div className="grid two">
+        {list.map((i, k) => {
+          const hecho = done.includes(i.id);
+          return (
+            <section key={i.id} className="card in" style={{ opacity: hecho ? 0.5 : 1, animationDelay: `${Math.min(k * 60, 400)}ms` }}>
+              <div className="hero-top">
+                <p className="lbl">{i.area}</p>
+                <span className={`badge ${PRIO[i.prioridad][1]}`}>{PRIO[i.prioridad][0]}</span>
+              </div>
+              <h3 style={{ margin: "10px 0 8px", fontSize: 21, lineHeight: 1.25 }}>{i.titulo}</h3>
+              <p className="sub" style={{ margin: 0 }}>{i.porque}</p>
+              <p style={{ margin: "12px 0 0", fontSize: 16 }}><strong>Qué hacer:</strong> {i.accion}</p>
+              <button className="btn" style={{ marginTop: 14 }} onClick={() => toggle(i.id)}>{hecho ? "Desmarcar" : "Hecho"}</button>
+            </section>
+          );
+        })}
+      </div>
+      <p className="note">Te mando la más urgente cada mañana en el aviso de Telegram.</p>
+    </div>
   );
 }

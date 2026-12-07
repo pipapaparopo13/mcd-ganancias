@@ -7,10 +7,12 @@ import { sendTelegram, telegramReady } from "@/lib/telegram";
 import { hasDb, migrate, rowToApunte, sql } from "@/lib/db";
 import { f69, m130, quarterRange } from "@/lib/taxes";
 import { bad } from "@/lib/guard";
+import { ideasNow } from "@/lib/ideas-data";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
+const h = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const eur = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
 
 // Cada mañana (cron de Vercel): resumen de ayer, campañas que gastan sin vender y plazos de Hacienda.
@@ -47,7 +49,7 @@ export async function GET(req: Request) {
   if (camps.length) {
     lines.push("");
     lines.push("<b>Gastando sin vender (3 días)</b>");
-    for (const c of camps) lines.push(`• ${c.name}: ${eur.format(c.last3Spend)}`);
+    for (const c of camps) lines.push(`• ${h(c.name)}: ${eur.format(c.last3Spend)}`);
   }
 
   // Plazos: del 1 al 20 del mes siguiente a cada trimestre (4T hasta el 30 de enero)
@@ -70,6 +72,15 @@ export async function GET(req: Request) {
         lines.push("El ZIP del cierre está en Contabilidad.");
       }
     }
+  }
+
+  // La idea más urgente del día
+  const top = (await ideasNow(settings, now).catch(() => [])).find((i) => !i.id.startsWith("para-"));
+  if (top) {
+    lines.push("");
+    lines.push(`<b>💡 Idea del día: ${h(top.titulo)}</b>`);
+    lines.push(h(top.porque));
+    lines.push(`→ ${h(top.accion)}`);
   }
 
   const ok = await sendTelegram(lines.join("\n"));
