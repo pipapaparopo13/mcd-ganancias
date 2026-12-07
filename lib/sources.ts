@@ -169,36 +169,41 @@ export function fetchPrintfulOrders(startMs: number): Promise<PrintfulOrder[]> {
     const token = process.env.PRINTFUL_API_KEY;
     if (!token) throw new Error("Printful: falta la clave");
     const out: PrintfulOrder[] = [];
-    for (let offset = 0; offset < 5000; offset += 100) {
+    const page = async (offset: number) => {
       const r = await fetch(`https://api.printful.com/orders?limit=100&offset=${offset}`, {
         headers: { authorization: `Bearer ${token}`, "user-agent": UA },
         cache: "no-store",
       });
       if (!r.ok) throw safeError("Printful", r.status);
       const d = await r.json();
-      const batch: any[] = d.result || [];
-      let older = 0;
-      for (const o of batch) {
-        const createdMs = Number(o.created) * 1000; // Printful da segundos UTC
-        if (createdMs < startMs - 86400000) {
-          older++;
-          continue;
+      return (d.result || []) as any[];
+    };
+    // Se piden 5 páginas a la vez (de más nuevo a más viejo) hasta llegar a pedidos anteriores al inicio
+    let done = false;
+    for (let base = 0; base < 10000 && !done; base += 500) {
+      const pages = await Promise.all([0, 1, 2, 3, 4].map((k) => page(base + k * 100)));
+      for (const batch of pages) {
+        if (done) break;
+        let older = 0;
+        for (const o of batch) {
+          const createdMs = Number(o.created) * 1000; // Printful da segundos UTC
+          if (createdMs < startMs - 86400000) {
+            older++;
+            continue;
+          }
+          if (SKIP_PRINTFUL.has(String(o.status))) continue;
+          out.push({
+            id: Number(o.id) || 0,
+            externalId: String(o.external_id || ""),
+            createdMs,
+            day: madridDay(new Date(createdMs)),
+            gross: Number(o.costs?.total) || 0,
+            vat: Number(o.costs?.vat) || 0,
+            status: String(o.status),
+          });
         }
-        if (SKIP_PRINTFUL.has(String(o.status))) continue;
-        const gross = Number(o.costs?.total) || 0;
-        const vat = Number(o.costs?.vat) || 0;
-        out.push({
-          id: Number(o.id) || 0,
-          externalId: String(o.external_id || ""),
-          createdMs,
-          day: madridDay(new Date(createdMs)),
-          gross,
-          vat,
-          status: String(o.status),
-        });
+        if (batch.length < 100 || older === batch.length) done = true;
       }
-      // Printful lista de más nuevo a más viejo: si la página entera es anterior, paramos
-      if (batch.length < 100 || older === batch.length) break;
     }
     return out;
   });

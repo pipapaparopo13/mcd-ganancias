@@ -7,7 +7,7 @@ import { clearCache } from "@/lib/cache";
 import { demoInputs } from "@/lib/demo";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const KEYS: PeriodKey[] = ["today", "week", "month", "quarter", "range"];
 
