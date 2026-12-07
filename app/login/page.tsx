@@ -22,12 +22,10 @@ export default function Login() {
 
   return (
     <main className="login">
-      <form onSubmit={submit}>
-        <h1 className="in">
-          Lo que<br />ganas<b>.</b>
-        </h1>
-        <p className="in in-1">Me Cago en el Diablo, sin adornos.</p>
-        <label className="in in-2">
+      <form onSubmit={submit} className="card">
+        <h1>Centro de mando</h1>
+        <p>Me Cago en el Diablo · Shopify + Printful</p>
+        <label>
           Contraseña
           <input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus required />
         </label>
@@ -36,7 +34,7 @@ export default function Login() {
             {err}
           </p>
         )}
-        <button className="act in in-3" disabled={busy || !pw}>
+        <button className="solid" disabled={busy || !pw}>
           {busy ? "Entrando…" : "Entrar"}
         </button>
       </form>

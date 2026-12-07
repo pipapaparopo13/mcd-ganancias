@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
 import type { AdsSummary, DayPoint, Money, ShopView } from "@/lib/finance";
 
@@ -16,16 +16,16 @@ type Data = {
   demo: boolean;
 };
 
-type Tab = "dinero" | "tienda" | "publi" | "ajustes";
+type Tab = "dinero" | "resumen" | "tienda" | "marketing" | "ajustes";
 type PKey = "today" | "week" | "month" | "quarter" | "range";
 
 const TABS: [Tab, string][] = [
   ["dinero", "Dinero"],
+  ["resumen", "Resumen"],
   ["tienda", "Tienda"],
-  ["publi", "Publi"],
+  ["marketing", "Marketing"],
   ["ajustes", "Ajustes"],
 ];
-
 const PERIODS: [PKey, string][] = [
   ["today", "Hoy"],
   ["week", "Semana"],
@@ -33,28 +33,20 @@ const PERIODS: [PKey, string][] = [
   ["quarter", "Trimestre"],
   ["range", "Fechas"],
 ];
-
-// Cómo se dice cada periodo dentro de una frase
-const LEAD: Record<PKey, [string, string]> = {
-  today: ["ganados hoy, limpios.", "perdidos hoy de momento."],
-  week: ["ganados esta semana, limpios.", "perdidos esta semana de momento."],
-  month: ["ganados este mes, limpios.", "perdidos este mes de momento."],
-  quarter: ["ganados este trimestre, limpios.", "perdidos este trimestre de momento."],
-  range: ["ganados en esas fechas, limpios.", "perdidos en esas fechas."],
-};
 const VS: Record<PKey, string> = {
-  today: "ayer a esta hora",
-  week: "la semana pasada a estas alturas",
-  month: "el mes pasado a estas alturas",
-  quarter: "el trimestre pasado a estas alturas",
-  range: "los mismos días justo antes",
+  today: "vs ayer a esta hora",
+  week: "vs semana pasada",
+  month: "vs mes pasado",
+  quarter: "vs trimestre pasado",
+  range: "vs periodo anterior",
 };
 
 const fmt = (o: Intl.NumberFormatOptions) => new Intl.NumberFormat("es-ES", { useGrouping: "always", ...o } as Intl.NumberFormatOptions);
 const eur = fmt({ style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const eur0 = fmt({ style: "currency", currency: "EUR", maximumFractionDigits: 0 });
-const n1 = fmt({ maximumFractionDigits: 1 });
+const n1 = fmt({ minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const money = (v: number) => eur.format(Math.abs(v) < 0.005 ? 0 : v);
+const pct = (a: number, b: number) => (b ? `${n1.format((a / b) * 100)} %` : "–");
 const dd = (day: string) => `${Number(day.slice(8))}/${Number(day.slice(5, 7))}`;
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const dayName = (day: string) => `${DIAS[new Date(day + "T12:00:00Z").getUTCDay()]} ${dd(day)}`;
@@ -67,35 +59,15 @@ function load<T>(k: string, fallback: T): T {
     return fallback;
   }
 }
+const todayMadrid = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
 
-function todayMadrid() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
-}
-
-/** Cuenta el número hacia su valor (quieto si se pide menos movimiento). */
-function useCountUp(target: number, key: string) {
-  const [v, setV] = useState(target);
-  const from = useRef(0);
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setV(target);
-      from.current = target;
-      return;
-    }
-    const start = performance.now();
-    const a = from.current;
-    let raf = 0;
-    const step = (t: number) => {
-      const k = Math.min(1, (t - start) / 700);
-      const e = 1 - Math.pow(1 - k, 3);
-      setV(a + (target - a) * e);
-      if (k < 1) raf = requestAnimationFrame(step);
-      else from.current = target;
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [target, key]);
-  return v;
+function Refresh() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+      <path d="M20 12a8 8 0 1 1-2.6-5.9" />
+      <path d="M20 4v5h-5" />
+    </svg>
+  );
 }
 
 export default function Panel() {
@@ -111,9 +83,10 @@ export default function Panel() {
 
   useEffect(() => {
     setPeriod(load<PKey>("mcd.periodo", "today"));
-    setTab(load<Tab>("mcd.pestana", "dinero"));
+    const t0 = load<Tab>("mcd.pestana", "dinero");
+    setTab(TABS.some(([k]) => k === t0) ? t0 : "dinero");
     const t = todayMadrid();
-    setFrom(load("mcd.desde", t.slice(0, 8) + "01")); // taste-skill-ignore: fecha, no numeración
+    setFrom(load("mcd.desde", t.slice(0, 8) + "01")); // taste-skill-ignore: fecha
     setTo(load("mcd.hasta", t));
     setSettings({ ...DEFAULT_SETTINGS, ...load<Partial<Settings>>("mcd.ajustes", {}) });
     setReady(true);
@@ -159,7 +132,6 @@ export default function Panel() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
   useEffect(() => {
     const id = setInterval(() => document.visibilityState === "visible" && fetchData(), 5 * 60 * 1000);
     return () => clearInterval(id);
@@ -171,81 +143,73 @@ export default function Panel() {
   }
 
   const time = data ? new Date(data.generatedAt).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }) : "";
+  const showPeriod = tab !== "ajustes";
 
   return (
-    <div className={loading ? "loading" : undefined}>
-      <header className="field-ink">
-        <div className="inner">
-          <div className="bar">
-            <div className="wordmark">
-              MCD<b>.</b>
-            </div>
-            <button className="act" onClick={() => fetchData(true)} disabled={loading}>
-              {loading ? "Cargando…" : data ? `Actualizar · ${time}` : "Actualizar"}
-            </button>
-          </div>
-
-          <nav className="tabs" role="tablist" aria-label="Secciones">
-            {TABS.map(([k, l]) => (
-              <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>
-                {l}
-              </button>
-            ))}
-          </nav>
-
-          {tab !== "ajustes" && (
-            <>
-              <div className="periods" role="group" aria-label="Periodo">
-                {PERIODS.map(([k, l]) => (
-                  <button key={k} className="seg" aria-pressed={period === k} onClick={() => setPeriod(k)}>
-                    {l}
-                  </button>
-                ))}
-              </div>
-              {period === "range" && (
-                <div className="range">
-                  <label>
-                    Desde
-                    <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-                  </label>
-                  <label>
-                    Hasta
-                    <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-                  </label>
-                </div>
-              )}
-            </>
-          )}
-
-          {tab === "dinero" && data && <Hero d={data} pkey={period} />}
-          {tab === "tienda" && data && <ShopHero d={data} />}
-          {tab === "publi" && data && <AdsHero d={data} />}
-          {tab === "ajustes" && <div style={{ height: 36 }} />}
-
-          {data && tab !== "ajustes" && <div style={{ height: 8 }} />}
-          {!data && !fail && tab !== "ajustes" && (
-            <p className="stamp" style={{ paddingTop: 40 }}>
-              Cargando…
-            </p>
-          )}
+    <div className={`wrap ${loading ? "loading" : ""}`}>
+      <header className="head">
+        <div className="logo" aria-hidden="true">MCD</div>
+        <div className="title">
+          <h1>Centro de mando</h1>
+          <p>Me Cago en el Diablo · Shopify + Printful</p>
+        </div>
+        <div className="head-r">
+          {time && <span className="upd">Actualizado {time}</span>}
+          <button className={`btn ${loading ? "spin" : ""}`} onClick={() => fetchData(true)} disabled={loading}>
+            <Refresh /> Actualizar datos
+          </button>
         </div>
       </header>
 
-      {fail && (
-        <p className="alert" role="alert">
-          {fail}
-        </p>
+      <nav className="tabs" role="tablist" aria-label="Secciones">
+        {TABS.map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>
+            {l}
+          </button>
+        ))}
+      </nav>
+
+      {showPeriod && (
+        <>
+          <div className="pbar">
+            <div>
+              <h2>{tab === "dinero" ? "¿Cuánto estoy ganando?" : tab === "resumen" ? "Resumen del periodo" : tab === "tienda" ? "Tienda" : "Marketing"}</h2>
+              <p>{data ? `${data.period.label}${data.demo ? " · datos de prueba" : ""}` : "Cargando…"}</p>
+            </div>
+            <div className="seg" role="group" aria-label="Periodo">
+              {PERIODS.map(([k, l]) => (
+                <button key={k} aria-pressed={period === k} onClick={() => setPeriod(k)}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+          {period === "range" && (
+            <div className="range">
+              <label>
+                Desde <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+              </label>
+              <label>
+                Hasta <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+              </label>
+            </div>
+          )}
+        </>
       )}
-      {data && data.errors.length > 0 && tab !== "ajustes" && (
+      {!showPeriod && <div style={{ height: 26 }} />}
+
+      {fail && <p className="alert" role="alert">{fail}</p>}
+      {data && data.errors.length > 0 && showPeriod && (
         <p className="alert" role="status">
-          Faltan datos de {data.errors.join(" · ")}. Lo demás está al día.
+          Faltan datos de {data.errors.join(" · ")}. El resto está al día.
         </p>
       )}
 
-      <main className="inner" aria-busy={loading}>
-        {tab === "dinero" && data && <Dinero d={data} />}
+      <main aria-busy={loading}>
+        {tab === "dinero" && data && <Dinero d={data} pkey={period} />}
+        {tab === "resumen" && data && <Resumen d={data} />}
         {tab === "tienda" && data && <Tienda d={data} />}
-        {tab === "publi" && data && <Publi d={data} />}
+        {tab === "marketing" && data && <Marketing d={data} />}
         {tab === "ajustes" && (
           <Ajustes
             settings={settings}
@@ -257,274 +221,247 @@ export default function Panel() {
           />
         )}
       </main>
-
-      <footer className="close">
-        <div className="inner">
-          <p className="name" aria-hidden="true">
-            Me cago en el diablo<b>.</b>
-          </p>
-          <p className="fine">
-            {data ? `${data.period.label}, datos de las ${time}${data.demo ? " (datos de prueba)" : ""}. ` : ""}Ventas de Shopify sin cancelados ni devueltos. Coste de Printful sin IVA, por la fecha del pedido en Printful. Publicidad de Meta y Google sin IVA. Todo en hora de Madrid.
-          </p>
-        </div>
-      </footer>
+      <p className="note">
+        Ventas de Shopify sin cancelados ni devueltos. Printful sin IVA (deducible) por fecha de pedido. Publicidad sin IVA. Hora de Madrid.
+      </p>
     </div>
   );
 }
 
-/* ---------------- Cabeceras (bloque negro) ---------------- */
+/* ---------- Dinero ---------- */
 
-function Compare({ lead, cur, prev, vs, invert = false }: { lead: string; cur: number; prev: number; vs: string; invert?: boolean }) {
+function Delta({ cur, prev, label, invert = false }: { cur: number; prev: number; label: string; invert?: boolean }) {
   const diff = cur - prev;
-  if (Math.abs(diff) < 0.5) return <p className="hero-cmp">{lead} Igual que {vs}.</p>;
-  const better = invert ? diff < 0 : diff > 0;
+  if (Math.abs(diff) < 0.005) return <span className="muted">{label}: igual</span>;
+  const good = invert ? diff < 0 : diff > 0;
+  const p = Math.abs(prev) >= 1 ? ` (${n1.format(Math.abs(diff / prev) * 100)} %)` : "";
   return (
-    <p className="hero-cmp">
-      {lead}{" "}
-      <strong className={better ? undefined : "bad"}>
-        {money(Math.abs(diff))} {diff > 0 ? "más" : "menos"}
-      </strong>{" "}
-      que {vs} <span className="prev">({money(prev)})</span>
-    </p>
+    <span>
+      {label}:{" "}
+      <strong className={good ? "good" : "bad"}>
+        {diff > 0 ? "+" : "−"}
+        {money(Math.abs(diff))}
+        {p} {diff > 0 ? "↑" : "↓"}
+      </strong>
+    </span>
   );
 }
 
-function Hero({ d, pkey }: { d: Data; pkey: PKey }) {
+function Dinero({ d, pkey }: { d: Data; pkey: PKey }) {
   const m = d.money;
-  const v = useCountUp(m.profit, d.period.label);
-  const neg = m.profit < 0;
+  const gastos = m.cogs + m.fees + m.ads + m.fixed;
+  const win = m.profit >= 0;
+  const open = pkey !== "range";
+  const time = new Date(d.generatedAt).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" });
   return (
-    <>
-      <section className="hero" aria-label="Beneficio">
-        <h1 className={`hero-num num in ${neg ? "neg" : ""}`}>{money(neg ? -v : v)}</h1>
-        <div className="in in-1">
-          <Compare lead={LEAD[pkey][neg ? 1 : 0]} cur={m.profit} prev={d.previous.profit} vs={VS[pkey]} />
-        </div>
-      </section>
-      <div className="keys">
-        <Key v={money(m.revenue)} l="vendido, con IVA" i={1} />
-        <Key v={String(m.orders)} l={`pedidos (antes ${d.previous.orders})`} i={2} />
-        <Key v={money(m.aov)} l="por pedido" i={3} />
-        <Key v={m.marginPct === null ? "–" : `${n1.format(m.marginPct)} %`} l="te quedas de cada venta" i={4} />
-      </div>
-    </>
-  );
-}
-
-function ShopHero({ d }: { d: Data }) {
-  const m = d.money;
-  return (
-    <>
-      <section className="hero" aria-label="Pedidos">
-        <h1 className="hero-num num in">{m.orders}</h1>
-        <div className="in in-1">
-          <p className="hero-cmp">
-            pedidos: <strong>{money(m.revenue)}</strong> vendidos y <strong>{money(m.printfulGross)}</strong> pagados a Printful.
+    <div className="stack">
+      <section className="card in">
+        <div className="hero-top">
+          <p className="lbl">
+            Beneficio estimado (sin IVA) · {d.period.label}
+            {open ? " (en curso)" : ""}
           </p>
+          <span className={`badge ${win ? "good" : "bad"}`}>{win ? "Estás ganando" : "Estás perdiendo"}</span>
+        </div>
+        <div className={`big num ${win ? "good" : "bad"}`}>{money(m.profit)}</div>
+        <div className="hero-lines">
+          <span>Ingresos netos − gastos · margen {m.marginPct === null ? "–" : `${n1.format(m.marginPct)} %`}</span>
+          {open && <span>Actualizado {time} · el periodo sigue abierto: los datos crecen hasta que termine.</span>}
+          <span>
+            Caja del periodo (IVA incl.) · <strong>{money(m.cash)}</strong>
+            {"   "}Printful facturado (IVA incl.) · <strong>{money(m.printfulGross)}</strong>
+          </span>
+          <Delta cur={m.profit} prev={d.previous.profit} label={VS[pkey]} />
+        </div>
+        <div className="hero-foot">
+          <span>
+            Punto de equilibrio · <strong>{m.breakEvenRevenue === null ? "–" : money(m.breakEvenRevenue)}</strong> de ventas
+          </span>
+          <span>
+            IVA a pagar del periodo · <strong>{money(m.vat - m.printfulVat)}</strong>
+          </span>
         </div>
       </section>
-      <div className="keys">
-        <Key v={money(m.cogs)} l="Printful sin IVA" i={1} />
-        <Key v={m.orders ? money(m.cogs / m.orders) : "–"} l="coste por pedido" i={2} />
-        <Key v={money(m.aov)} l="ticket medio" i={3} />
-        <Key v={String(d.previous.orders)} l="pedidos el periodo anterior" i={4} />
-      </div>
-    </>
-  );
-}
 
-function AdsHero({ d }: { d: Data }) {
-  const m = d.money;
-  const days = Math.max(1, d.daily.length);
-  return (
-    <>
-      <section className="hero" aria-label="Publicidad">
-        <h1 className="hero-num num in">{money(m.ads)}</h1>
-        <div className="in in-1">
-          <Compare lead="gastados en publicidad." cur={m.ads} prev={d.previous.ads} vs="el periodo anterior" invert />
-        </div>
-      </section>
-      <div className="keys">
-        <Key v={money(m.ads / days)} l="al día de media" i={1} />
-        <Key v={m.orders ? money(m.ads / m.orders) : "–"} l="por cada pedido" i={2} />
-        <Key v={m.revenue ? `${n1.format((m.ads / m.revenue) * 100)} %` : "–"} l="de lo vendido" i={3} />
-        <Key v={m.ads > 0 ? n1.format(m.revenue / m.ads) : "–"} l="€ vendidos por € de publi" i={4} />
-      </div>
-    </>
-  );
-}
-
-function Key({ v, l, i }: { v: string; l: string; i: number }) {
-  return (
-    <div className={`key in in-${i}`}>
-      <div className="key-v num">{v}</div>
-      <div className="key-l">{l}</div>
-    </div>
-  );
-}
-
-/* ---------------- Dinero ---------------- */
-
-function Dinero({ d }: { d: Data }) {
-  const m = d.money;
-  const base = Math.max(m.revenue, 0.01);
-  // Cascada: cada coste se come un trozo de lo vendido hasta llegar a lo que te queda
-  const steps: { l: string; v: number; sub?: string; total?: boolean }[] = [
-    { l: "Vendido (con IVA)", v: m.revenue, total: true },
-    { l: "IVA de las ventas", v: -m.vat },
-    { l: "Printful sin IVA", v: -m.cogs },
-    { l: "Comisiones de pago", v: -m.fees, sub: `${m.orders} pedidos` },
-    { l: "Publicidad", v: -m.ads, sub: `Meta ${money(m.adsMeta)} · Google ${money(m.adsGoogle)}` },
-    { l: m.fixedShopify || m.fixedOther ? "Gastos fijos (autónomos y otros)" : "Autónomos", v: -m.fixed },
-  ];
-  let run = m.revenue;
-  return (
-    <>
-      <section className="sec">
-        <h2 className="in">De dónde sale</h2>
-        <p className="lead in in-1">De todo lo que vendes, esto es lo que se va por el camino y lo que te queda.</p>
-        <ol className="fall">
-          {steps.map((s, i) => {
-            const left = s.total ? 0 : Math.max(0, (run + s.v) / base);
-            const width = Math.min(1, Math.abs(s.v) / base);
-            if (!s.total) run += s.v;
-            return (
-              <li key={s.l} className={s.total ? "is-total" : undefined}>
-                <span className="l">{s.l}</span>
-                <span className="v num">{s.v < -0.004 ? `− ${money(-s.v)}` : money(s.v)}</span>
-                <span className="track" aria-hidden="true">
-                  <span className="fill" style={{ left: `${left * 100}%`, width: `${width * 100}%`, animationDelay: `${i * 70}ms` }} />
-                </span>
-                {s.sub && <span className="sub">{s.sub}</span>}
-              </li>
-            );
-          })}
-          <li className={`is-profit ${m.profit < 0 ? "is-loss" : ""}`}>
-            <span className="l">Te queda</span>
-            <span className="v num">{money(m.profit)}</span>
-            <span className="track" aria-hidden="true">
-              <span className="fill" style={{ left: 0, width: `${Math.max(0, Math.min(1, m.profit / base)) * 100}%`, animationDelay: `${steps.length * 70}ms` }} />
-            </span>
-          </li>
-        </ol>
+      <section className="card in in-1 eq" aria-label="Cuenta">
+        <span>
+          <span className="t">Ingresos netos</span>
+          <span className="v num">{money(m.netRevenue)}</span>
+        </span>
+        <span className="op">−</span>
+        <span>
+          <span className="t">Gastos</span>
+          <span className="v num">{money(gastos)}</span>
+        </span>
+        <span className="op">=</span>
+        <span>
+          <span className="t">Beneficio</span>
+          <span className={`v num ${win ? "good" : "bad"}`}>{money(m.profit)}</span>
+        </span>
       </section>
 
-      <div className="block">
-        <div className="duo">
-          <Duo v={money(m.cash)} l="entra en tu cuenta" />
-          <Duo v={money(m.vat - m.printfulVat)} l="IVA a pagar (ventas − Printful)" />
-          <Duo v={m.revenue ? `${n1.format((m.ads / m.revenue) * 100)} %` : "–"} l="de lo vendido va a publi" />
-          <Duo v={m.breakEvenRevenue === null ? "–" : eur0.format(m.breakEvenRevenue)} l="ventas para no perder" />
-        </div>
+      <div className="grid two">
+        <section className="card in in-2">
+          <p className="lbl">Ingresos · Shopify</p>
+          <p className="sub">Lo que entra por la tienda, antes y después de IVA</p>
+          <div className="rows">
+            <div className="row">
+              <span className="l">Ingresos brutos (IVA incl.)</span>
+              <span className="p" />
+              <span className="v">{money(m.revenue)}</span>
+            </div>
+            <div className="row">
+              <span className="l">− IVA repercutido</span>
+              <span className="p">{pct(m.vat, m.revenue)}</span>
+              <span className="v">{money(m.vat)}</span>
+            </div>
+            <div className="row total">
+              <span className="l">= Ingresos netos</span>
+              <span className="p" />
+              <span className="v">{money(m.netRevenue)}</span>
+            </div>
+            <div className="row">
+              <span className="l">Pedidos</span>
+              <span className="p">{d.previous.orders} antes</span>
+              <span className="v">{m.orders}</span>
+            </div>
+            <div className="row">
+              <span className="l">Ticket medio</span>
+              <span className="p" />
+              <span className="v">{money(m.aov)}</span>
+            </div>
+          </div>
+          <div className="split">
+            <p className="lbl">Reparto de los ingresos brutos</p>
+            <Split
+              parts={[
+                { l: "Beneficio", v: Math.max(0, m.profit), c: "var(--green)" },
+                { l: "Printful", v: m.cogs, c: "#6b8afd" },
+                { l: "Publi", v: m.ads, c: "#e8b04a" },
+                { l: "IVA", v: m.vat, c: "#7a7a7a" },
+                { l: "Otros", v: m.fees + m.fixed, c: "#4a4a4a" },
+              ]}
+              total={m.revenue}
+            />
+          </div>
+        </section>
+
+        <section className="card in in-3">
+          <p className="lbl">Gastos</p>
+          <p className="sub">Printful, publicidad, comisiones y costes fijos</p>
+          <div className="inner">
+            <div className="hero-top">
+              <p className="lbl">Total gastos</p>
+              <span className={`badge ${win ? "good" : "bad"}`}>Beneficio {money(m.profit)}</span>
+            </div>
+            <div className="big2 num">{money(gastos)}</div>
+            <span className="sub">{pct(gastos, m.netRevenue)} sobre ingresos netos</span>
+          </div>
+          <div className="rows">
+            <Cost l="− Coste producto (sin IVA, deducible)" v={m.cogs} base={m.netRevenue} d={`Printful · facturado ${money(m.printfulGross)} IVA incl.`} />
+            <Cost l="− Comisiones de pago" v={m.fees} base={m.netRevenue} d={`${m.orders} pedidos`} />
+            <Cost l="− Publicidad" v={m.ads} base={m.netRevenue} d={`Meta ${money(m.adsMeta)} · Google ${money(m.adsGoogle)}`} />
+            <Cost
+              l="− Costes fijos"
+              v={m.fixed}
+              base={m.netRevenue}
+              d={`Autónomos ${money(m.fixedAutonomos)}${m.fixedShopify ? ` · Shopify ${money(m.fixedShopify)}` : ""}${m.fixedOther ? ` · otros ${money(m.fixedOther)}` : ""}`}
+            />
+          </div>
+        </section>
       </div>
 
       {d.daily.length > 1 && (
-        <section className="sec">
-          <h2>Día a día</h2>
+        <section className="card in in-4">
+          <p className="lbl">Día a día</p>
           <DailyChart points={d.daily} />
         </section>
       )}
-
-      <Pulls products={d.shop.topProducts} />
-    </>
+    </div>
   );
 }
 
-function Pulls({ products }: { products: ShopView["topProducts"] }) {
-  const withImg = products.filter((p) => p.image).slice(0, 3);
-  if (!withImg.length) return null;
-  const [first, ...rest] = withImg;
+function Cost({ l, v, base, d }: { l: string; v: number; base: number; d?: string }) {
   return (
-    <section className="sec">
-      <h2>Lo que tira</h2>
-      <div className="pulls">
-        <figure className="pull main in">
-          <img src={first.image} alt={first.title} loading="lazy" />
-          <figcaption>
-            <strong>{first.title}</strong>
-            {first.qty} vendidas · {money(first.revenue)}
-          </figcaption>
-        </figure>
-        {rest.map((p, i) => (
-          <figure key={p.title} className={`pull in in-${i + 1}`}>
-            <img src={p.image} alt={p.title} loading="lazy" />
-            <figcaption>
-              <strong>{p.title}</strong>
-              {p.qty} vendidas · {money(p.revenue)}
-            </figcaption>
-          </figure>
+    <div className="row">
+      <span className="l">{l}</span>
+      <span className="p">{pct(v, base)}</span>
+      <span className="v">{money(v)}</span>
+      {d && <span className="d">{d}</span>}
+    </div>
+  );
+}
+
+function Split({ parts, total }: { parts: { l: string; v: number; c: string }[]; total: number }) {
+  const t = Math.max(total, 0.01);
+  return (
+    <>
+      <div className="bar" aria-hidden="true">
+        {parts.map((p, i) => (
+          <span key={p.l} style={{ width: `${Math.max(0, (p.v / t) * 100)}%`, background: p.c, animationDelay: `${i * 80}ms` }} />
         ))}
       </div>
-    </section>
-  );
-}
-
-function Duo({ v, l }: { v: string; l: string }) {
-  return (
-    <div>
-      <div className="duo-v num">{v}</div>
-      <div className="duo-l">{l}</div>
-    </div>
+      <div className="legend">
+        {parts.map((p) => (
+          <span key={p.l}>
+            <i style={{ background: p.c }} />
+            {p.l}
+            <b>{pct(p.v, t)}</b>
+          </span>
+        ))}
+      </div>
+    </>
   );
 }
 
 function DailyChart({ points }: { points: DayPoint[] }) {
-  const W = 720;
-  const H = 280;
-  const padB = 30;
-  const padT = 6;
+  const W = 1000;
+  const H = 260;
+  const padB = 28;
   const best = points.reduce((a, p, i) => (p.profit > points[a].profit ? i : a), 0);
-  const [sel, setSel] = useState<number>(best);
+  const [sel, setSel] = useState(best);
   useEffect(() => setSel(best), [best, points.length]);
   const max = Math.max(1, ...points.map((p) => p.revenue));
   const min = Math.min(0, ...points.map((p) => p.profit));
-  const span = max - min;
-  const y = (v: number) => padT + ((max - v) / span) * (H - padT - padB);
+  const y = (v: number) => 6 + ((max - v) / (max - min)) * (H - 6 - padB);
   const bw = W / points.length;
-  const labelEvery = Math.ceil(points.length / 6);
+  const every = Math.ceil(points.length / 8);
   const p = points[Math.min(sel, points.length - 1)];
-
-  function pick(e: React.PointerEvent<SVGSVGElement>) {
+  const pick = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const i = Math.floor(((e.clientX - r.left) / r.width) * points.length);
     if (i >= 0 && i < points.length) setSel(i);
-  }
-
+  };
   return (
-    <figure style={{ margin: 0 }}>
+    <>
       <p className="daypick num" aria-live="polite">
         <strong>
-          {dayName(p.day)}: {money(p.profit)}
+          {dayName(p.day)}: <span className={p.profit >= 0 ? "good" : "bad"}>{money(p.profit)}</span>
         </strong>
-        vendiste {money(p.revenue)} en {p.orders} pedidos y gastaste {money(p.ads)} en publi
+        Ventas {money(p.revenue)} · {p.orders} pedidos · publi {money(p.ads)}
       </p>
-      <svg
-        className="chart"
-        viewBox={`0 0 ${W} ${H}`}
-        role="img"
-        aria-label="Ventas y beneficio de cada día. Toca un día para ver sus números."
-        onPointerDown={pick}
-        onPointerMove={(e) => (e.pointerType === "mouse" || e.buttons) && pick(e)}
-      >
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Ventas y beneficio por día" onPointerDown={pick} onPointerMove={(e) => (e.pointerType === "mouse" || e.buttons) && pick(e)}>
+        <line x1="0" x2={W} y1={y(0)} y2={y(0)} stroke="var(--line-2)" />
         {points.map((q, i) => {
-          const x = i * bw;
-          const w = Math.max(2, bw * 0.78);
-          const off = (bw - w) / 2;
+          const w = Math.max(2, bw * 0.7);
+          const x = i * bw + (bw - w) / 2;
           const on = i === sel;
           return (
             <g key={q.day}>
-              <rect className="b" style={{ animationDelay: `${Math.min(i * 12, 400)}ms` }} x={x + off} y={y(q.revenue)} width={w} height={Math.max(0, y(0) - y(q.revenue))} fill={on ? "var(--papel-3)" : "var(--papel-2)"} />
+              <rect className="b" style={{ animationDelay: `${Math.min(i * 10, 400)}ms` }} x={x} y={y(q.revenue)} width={w} height={Math.max(0, y(0) - y(q.revenue))} rx="3" fill={on ? "#3d3d3d" : "#2c2c2c"} />
               <rect
                 className="b"
-                style={{ animationDelay: `${Math.min(i * 12, 400) + 120}ms` }}
-                x={x + off + w * 0.18}
+                style={{ animationDelay: `${Math.min(i * 10, 400) + 100}ms` }}
+                x={x + w * 0.2}
                 y={q.profit >= 0 ? y(q.profit) : y(0)}
-                width={w * 0.64}
-                height={Math.max(q.profit === 0 ? 0 : 2, Math.abs(y(q.profit) - y(0)))}
-                fill={q.profit < 0 || on ? "var(--rojo)" : "var(--tinta)"}
+                width={w * 0.6}
+                height={Math.max(q.profit ? 2 : 0, Math.abs(y(q.profit) - y(0)))}
+                rx="2"
+                fill={q.profit < 0 ? "var(--red)" : "var(--green)"}
+                opacity={on ? 1 : 0.8}
               />
-              {i % labelEvery === 0 && (
-                <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize="20" fill="var(--tinta-suave)">
+              {i % every === 0 && (
+                <text x={i * bw + bw / 2} y={H - 6} textAnchor="middle" fontSize="18" fill="var(--tx-3)">
                   {dd(q.day)}
                 </text>
               )}
@@ -532,180 +469,224 @@ function DailyChart({ points }: { points: DayPoint[] }) {
           );
         })}
       </svg>
-      <div className="legend">
-        <span>
-          <i className="sw" style={{ background: "var(--papel-2)" }} />
-          Vendido
-        </span>
-        <span>
-          <i className="sw" style={{ background: "var(--tinta)" }} />
-          Te queda
-        </span>
-        <span>
-          <i className="sw" style={{ background: "var(--rojo)" }} />
-          Día elegido o pérdida
-        </span>
+      <div className="legend" style={{ marginTop: 8 }}>
+        <span><i style={{ background: "#2c2c2c" }} />Ventas</span>
+        <span><i style={{ background: "var(--green)" }} />Beneficio</span>
+        <span><i style={{ background: "var(--red)" }} />Pérdida</span>
       </div>
-    </figure>
-  );
-}
-
-/* ---------------- Tienda ---------------- */
-
-function Tienda({ d }: { d: Data }) {
-  const s = d.shop;
-  const maxQty = Math.max(1, ...s.topProducts.map((p) => p.qty));
-  return (
-    <>
-      <section className="sec">
-        <h2>Lo que más sale</h2>
-        {s.topProducts.length === 0 ? (
-          <p className="note">Sin ventas en este periodo.</p>
-        ) : (
-          <ul className="top">
-            {s.topProducts.map((p, i) => (
-              <li key={p.title} className={p.image ? "has-img" : undefined}>
-                {p.image && <img className="thumb" src={p.image} alt="" loading="lazy" />}
-                <span className="t">{p.title}</span>
-                <span className="v num">
-                  {p.qty} uds<span>{money(p.revenue)}</span>
-                </span>
-                <span className="track" aria-hidden="true">
-                  <span className="fill" style={{ display: "block", width: `${(p.qty / maxQty) * 100}%`, animationDelay: `${i * 60}ms` }} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="sec">
-        <h2>Cada pedido</h2>
-        <p className="lead">Lo que te deja cada uno: venta sin IVA, menos Printful y comisión. Sin contar publi ni fijos.</p>
-        {s.recent.length === 0 ? (
-          <p className="note">Sin pedidos en este periodo.</p>
-        ) : (
-          <ul className="rows">
-            {s.recent.map((o) => (
-              <li key={o.name}>
-                <span>
-                  <span className="t">{o.name}</span> <span className="s">{o.country}</span>
-                  <br />
-                  <span className="s">
-                    {o.when}
-                    {o.printful !== null ? ` · Printful ${money(o.printful)}` : " · aún sin Printful"}
-                  </span>
-                </span>
-                <span className="v">
-                  <span className="t">{money(o.total)}</span>
-                  <br />
-                  {o.margin !== null && <span className={`s ${o.margin < 0 ? "bad" : ""}`}>te deja {money(o.margin)}</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {s.countries.length > 1 && (
-          <p className="note" style={{ marginTop: 18 }}>
-            Por país: {s.countries.map((c) => `${c.code} ${c.orders}`).join(" · ")}
-          </p>
-        )}
-        {s.unmatchedPrintful > 0 && (
-          <p className="note">
-            Hay {s.unmatchedPrintful} pedidos de Printful sin pedido de Shopify en este periodo (pruebas o hechos a mano). Su coste sí cuenta en Dinero.
-          </p>
-        )}
-      </section>
     </>
   );
 }
 
-/* ---------------- Publicidad ---------------- */
+/* ---------- Resumen ---------- */
 
-function Publi({ d }: { d: Data }) {
-  const { meta, google, metaPrev, googlePrev } = d.ads;
+function Kpi({ l, v, d, cls }: { l: string; v: string; d?: string; cls?: string }) {
+  return (
+    <div className="card kpi in">
+      <p className="lbl">{l}</p>
+      <div className={`v num ${cls || ""}`}>{v}</div>
+      {d && <div className="d">{d}</div>}
+    </div>
+  );
+}
+
+function Resumen({ d }: { d: Data }) {
+  const m = d.money;
+  const p = d.previous;
+  const top = d.shop.topProducts[0];
+  return (
+    <div className="stack">
+      <div className="grid four">
+        <Kpi l="Ventas (IVA incl.)" v={money(m.revenue)} d={`antes ${money(p.revenue)}`} />
+        <Kpi l="Pedidos" v={String(m.orders)} d={`antes ${p.orders}`} />
+        <Kpi l="Beneficio" v={money(m.profit)} d={`antes ${money(p.profit)}`} cls={m.profit >= 0 ? "good" : "bad"} />
+        <Kpi l="Margen" v={m.marginPct === null ? "–" : `${n1.format(m.marginPct)} %`} d="sobre ingresos netos" />
+      </div>
+      <div className="grid four">
+        <Kpi l="Caja" v={money(m.cash)} d="lo que queda en la cuenta" />
+        <Kpi l="IVA a pagar" v={money(m.vat - m.printfulVat)} d="repercutido − Printful" />
+        <Kpi l="Publicidad" v={money(m.ads)} d={`${pct(m.ads, m.revenue)} de las ventas`} />
+        <Kpi l="Más vendido" v={top ? `${top.qty} uds` : "–"} d={top ? top.title : "sin ventas"} />
+      </div>
+      {d.daily.length > 1 && (
+        <section className="card">
+          <p className="lbl">Ventas y beneficio por día</p>
+          <DailyChart points={d.daily} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Tienda ---------- */
+
+function Tienda({ d }: { d: Data }) {
+  const s = d.shop;
+  const m = d.money;
+  const maxQty = Math.max(1, ...s.topProducts.map((p) => p.qty));
+  return (
+    <div className="stack">
+      <div className="grid four">
+        <Kpi l="Pedidos" v={String(m.orders)} d={`antes ${d.previous.orders}`} />
+        <Kpi l="Ventas" v={money(m.revenue)} d="IVA incl." />
+        <Kpi l="Printful" v={money(m.printfulGross)} d={`${money(m.cogs)} sin IVA`} />
+        <Kpi l="Coste por pedido" v={m.orders ? money(m.cogs / m.orders) : "–"} d="Printful sin IVA" />
+      </div>
+      <div className="grid two">
+        <section className="card">
+          <p className="lbl">Lo que más se vende</p>
+          {s.topProducts.length === 0 ? (
+            <p className="sub">Sin ventas en este periodo.</p>
+          ) : (
+            <ul className="list">
+              {s.topProducts.map((p, i) => (
+                <li key={p.title}>
+                  {p.image ? <img className="thumb" src={p.image} alt="" loading="lazy" /> : <span />}
+                  <span>
+                    <span className="t">{p.title}</span>
+                    <span className="mini" aria-hidden="true">
+                      <span style={{ width: `${(p.qty / maxQty) * 100}%`, animationDelay: `${i * 50}ms` }} />
+                    </span>
+                  </span>
+                  <span className="v">
+                    <span className="t">{p.qty} uds</span>
+                    <br />
+                    <span className="s">{money(p.revenue)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="card">
+          <p className="lbl">Pedidos</p>
+          <p className="sub">Margen = venta sin IVA − Printful sin IVA − comisión</p>
+          {s.recent.length === 0 ? (
+            <p className="sub">Sin pedidos en este periodo.</p>
+          ) : (
+            <ul className="list">
+              {s.recent.map((o) => (
+                <li key={o.name} style={{ gridTemplateColumns: "1fr auto" }}>
+                  <span>
+                    <span className="t">{o.name}</span> <span className="s">{o.country}</span>
+                    <br />
+                    <span className="s">
+                      {o.when}
+                      {o.printful !== null ? ` · Printful ${money(o.printful)}` : " · aún sin Printful"}
+                    </span>
+                  </span>
+                  <span className="v">
+                    <span className="t">{money(o.total)}</span>
+                    <br />
+                    {o.margin !== null && <span className={`s ${o.margin < 0 ? "bad" : "good"}`}>{money(o.margin)}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+      {(s.countries.length > 1 || s.unmatchedPrintful > 0) && (
+        <p className="note">
+          {s.countries.length > 1 && `Por país: ${s.countries.map((c) => `${c.code} ${c.orders}`).join(" · ")}. `}
+          {s.unmatchedPrintful > 0 && `${s.unmatchedPrintful} pedidos de Printful sin pedido de Shopify (pruebas o manuales); su coste sí cuenta.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Marketing ---------- */
+
+function Marketing({ d }: { d: Data }) {
+  const m = d.money;
+  const days = Math.max(1, d.daily.length);
   const maxAds = Math.max(1, ...d.daily.map((p) => p.ads));
   return (
-    <>
-      <section className="sec">
-        <h2>Meta y Google</h2>
-        <p className="lead">Compras y valor según cada plataforma. Se pisan entre ellas, así que lo que de verdad ganas está en Dinero.</p>
-        <div className="chan">
-          <Channel name="Meta" s={meta} prev={metaPrev} tone="ink" />
-          <Channel name="Google" s={google} prev={googlePrev} tone="pap" />
-        </div>
-      </section>
-
+    <div className="stack">
+      <div className="grid four">
+        <Kpi l="Gasto total" v={money(m.ads)} d={`antes ${money(d.previous.ads)}`} />
+        <Kpi l="Al día" v={money(m.ads / days)} d="media del periodo" />
+        <Kpi l="Publi por pedido" v={m.orders ? money(m.ads / m.orders) : "–"} d="todos los pedidos" />
+        <Kpi l="€ vendido por € de publi" v={m.ads > 0 ? n1.format(m.revenue / m.ads) : "–"} d="ventas reales / gasto" />
+      </div>
+      <div className="grid two">
+        <Channel name="Meta Ads" s={d.ads.meta} prev={d.ads.metaPrev} />
+        <Channel name="Google Ads" s={d.ads.google} prev={d.ads.googlePrev} />
+      </div>
+      <p className="note">Compras y valor según cada plataforma: se solapan entre ellas. El beneficio real está en Dinero.</p>
       {d.daily.length > 1 && (
-        <section className="sec">
-          <h2>Gasto por día</h2>
-          <ul className="top">
+        <section className="card">
+          <p className="lbl">Gasto por día</p>
+          <ul className="list">
             {[...d.daily]
               .reverse()
               .slice(0, 31)
               .map((p, i) => (
-                <li key={p.day}>
-                  <span className="t">{dayName(p.day)}</span>
-                  <span className="v num">
-                    {money(p.ads)}
-                    <span>{p.orders} pedidos</span>
+                <li key={p.day} style={{ gridTemplateColumns: "1fr auto" }}>
+                  <span>
+                    <span className="t">{dayName(p.day)}</span>
+                    <span className="mini" aria-hidden="true">
+                      <span style={{ width: `${(p.ads / maxAds) * 100}%`, background: "#e8b04a", animationDelay: `${Math.min(i * 30, 500)}ms` }} />
+                    </span>
                   </span>
-                  <span className="track" aria-hidden="true">
-                    <span className="fill" style={{ display: "block", width: `${(p.ads / maxAds) * 100}%`, animationDelay: `${Math.min(i * 40, 600)}ms`, background: "var(--tinta)" }} />
+                  <span className="v">
+                    <span className="t">{money(p.ads)}</span>
+                    <br />
+                    <span className="s">{p.orders} pedidos</span>
                   </span>
                 </li>
               ))}
           </ul>
         </section>
       )}
-    </>
-  );
-}
-
-function Channel({ name, s, prev, tone }: { name: string; s: AdsSummary; prev: AdsSummary; tone: "ink" | "pap" }) {
-  return (
-    <div className={`ch ${tone}`}>
-      <h3>{name}</h3>
-      <div className="big num">{money(s.spend)}</div>
-      <div className="kl">gastado · antes {money(prev.spend)}</div>
-      <dl>
-        <dt>Compras</dt>
-        <dd className="num">{n1.format(s.purchases)}</dd>
-        <dt>Valor de esas compras</dt>
-        <dd className="num">{money(s.value)}</dd>
-        <dt>€ vendidos por € gastado</dt>
-        <dd className="num">{s.roas === null ? "–" : n1.format(s.roas)}</dd>
-        <dt>Cada compra te cuesta</dt>
-        <dd className="num">{s.costPerPurchase === null ? "–" : money(s.costPerPurchase)}</dd>
-        <dt>Clics</dt>
-        <dd className="num">{s.clicks}</dd>
-      </dl>
     </div>
   );
 }
 
-/* ---------------- Ajustes ---------------- */
+function Channel({ name, s, prev }: { name: string; s: AdsSummary; prev: AdsSummary }) {
+  return (
+    <section className="card">
+      <div className="hero-top">
+        <p className="lbl">{name}</p>
+        {s.roas !== null && <span className={`badge ${s.roas >= 3 ? "good" : "bad"}`}>ROAS {n1.format(s.roas)}</span>}
+      </div>
+      <div className="big2 num" style={{ fontSize: 40, fontWeight: 700, margin: "8px 0 2px" }}>
+        {money(s.spend)}
+      </div>
+      <span className="sub">gastado · antes {money(prev.spend)}</span>
+      <div className="rows">
+        <div className="row"><span className="l">Compras</span><span className="p" /><span className="v">{n1.format(s.purchases)}</span></div>
+        <div className="row"><span className="l">Valor de compras</span><span className="p" /><span className="v">{money(s.value)}</span></div>
+        <div className="row"><span className="l">Coste por compra</span><span className="p" /><span className="v">{s.costPerPurchase === null ? "–" : money(s.costPerPurchase)}</span></div>
+        <div className="row"><span className="l">Clics</span><span className="p" /><span className="v">{s.clicks}</span></div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Ajustes ---------- */
 
 function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (s: Settings) => void; onLogout: () => void }) {
   const [draft, setDraft] = useState(settings);
   const [saved, setSaved] = useState(false);
   useEffect(() => setDraft(settings), [settings]);
-  const fields: [keyof Settings, string, string][] = useMemo(
+  const fields: [keyof Settings, string][] = useMemo(
     () => [
-      ["ivaPct", "IVA de las ventas", "%"],
-      ["feePct", "Comisión de pago", "%"],
-      ["feeFixed", "Comisión fija por pedido", "€"],
-      ["autonomosMes", "Cuota de autónomos", "€ al mes"],
-      ["shopifyMes", "Shopify", "€ al mes"],
-      ["otrosMes", "Otros gastos fijos", "€ al mes"],
+      ["ivaPct", "IVA de las ventas (%)"],
+      ["feePct", "Comisión de pago (%)"],
+      ["feeFixed", "Comisión fija por pedido (€)"],
+      ["autonomosMes", "Cuota de autónomos (€ al mes)"],
+      ["shopifyMes", "Shopify (€ al mes)"],
+      ["otrosMes", "Otros gastos fijos (€ al mes)"],
     ],
     []
   );
   return (
-    <>
-      <section className="sec">
-        <h2>Tus números</h2>
-        <p className="lead">Se guardan en este móvil u ordenador. Los fijos se reparten por días: cuota × 12 ÷ 365.</p>
+    <div className="grid two">
+      <section className="card">
+        <p className="lbl">Negocio y fiscal</p>
+        <p className="sub">Se guardan en este dispositivo. Los fijos se reparten por días (cuota × 12 ÷ 365).</p>
         <form
           className="form"
           onSubmit={(e) => {
@@ -715,44 +696,28 @@ function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (
             setTimeout(() => setSaved(false), 2000);
           }}
         >
-          {fields.map(([k, label, unit]) => (
+          {fields.map(([k, label]) => (
             <label key={k} className="field">
-              <span>
-                {label} ({unit})
-              </span>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min="0"
-                value={draft[k]}
-                onChange={(e) => setDraft({ ...draft, [k]: e.target.value === "" ? 0 : Number(e.target.value) })}
-              />
+              <span>{label}</span>
+              <input type="number" inputMode="decimal" step="0.01" min="0" value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value === "" ? 0 : Number(e.target.value) })} />
             </label>
           ))}
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <button className="act">Guardar</button>
-            <button type="button" className="ghost" onClick={() => setDraft(DEFAULT_SETTINGS)}>
-              Volver a los de fábrica
+            <button className="solid">Guardar</button>
+            <button type="button" className="btn" onClick={() => setDraft(DEFAULT_SETTINGS)}>
+              Valores por defecto
             </button>
-            {saved && (
-              <span role="status" style={{ fontWeight: 700 }}>
-                Guardado
-              </span>
-            )}
+            {saved && <span role="status" className="good">Guardado</span>}
           </div>
         </form>
       </section>
-
-      <section className="sec">
-        <h2>Conexiones</h2>
-        <p className="lead">
-          Shopify, Printful, Meta y Google se leen al momento con las claves guardadas en Vercel. Si una falla, sale una franja roja arriba y lo demás sigue funcionando.
-        </p>
-        <button className="dark" onClick={onLogout}>
-          Cerrar sesión
-        </button>
+      <section className="card">
+        <p className="lbl">Conexiones</p>
+        <p className="sub">Shopify, Printful, Meta Ads y Google Ads se leen en directo con las claves guardadas en Vercel. Si una falla, sale un aviso arriba y el resto sigue funcionando.</p>
+        <div style={{ marginTop: 18 }}>
+          <button className="btn" onClick={onLogout}>Cerrar sesión</button>
+        </div>
       </section>
-    </>
+    </div>
   );
 }

@@ -6,12 +6,12 @@ const anton = Anton({ weight: "400", subsets: ["latin"], variable: "--font-anton
 const archivo = Archivo({ subsets: ["latin"], variable: "--font-archivo", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "MCD · Ganancias",
+  title: "MCD · Centro de mando",
   robots: { index: false, follow: false },
   icons: { icon: "/icon.svg" },
 };
 
-export const viewport: Viewport = { themeColor: "#141210", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#151515", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
