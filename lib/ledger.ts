@@ -10,7 +10,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export type SyncResult = { ventas: number; compras: number; gastos: number; errores: string[] };
 
-async function upsert(a: {
+type Row = {
   fecha: string;
   tipo: "venta" | "compra" | "gasto";
   origen: string;
@@ -26,31 +26,61 @@ async function upsert(a: {
   regimen: "general" | "isp" | "sin_iva";
   deducible?: boolean;
   estimado?: boolean;
-}) {
+};
+
+const COLS = ["fecha", "tipo", "origen", "ref", "contraparte", "nif", "pais", "concepto", "base", "tipo_iva", "cuota_iva", "total", "regimen", "deducible", "estimado"] as const;
+
+/** Inserta o actualiza muchos apuntes de una vez (por bloques). Los apuntes a mano nunca se pisan. */
+async function upsertMany(rows: Row[]) {
   const db = sql();
-  await db`
-    insert into apuntes (fecha, tipo, origen, ref, contraparte, nif, pais, concepto, base, tipo_iva, cuota_iva, total, regimen, deducible, estimado)
-    values (${a.fecha}, ${a.tipo}, ${a.origen}, ${a.ref}, ${a.contraparte ?? null}, ${a.nif ?? null}, ${a.pais ?? null}, ${a.concepto ?? null},
-            ${r2(a.base)}, ${a.tipo_iva}, ${r2(a.cuota_iva)}, ${r2(a.total)}, ${a.regimen}, ${a.deducible ?? true}, ${a.estimado ?? false})
-    on conflict (origen, ref) do update set
-      fecha = excluded.fecha, contraparte = excluded.contraparte, pais = excluded.pais, concepto = excluded.concepto,
-      base = excluded.base, tipo_iva = excluded.tipo_iva, cuota_iva = excluded.cuota_iva, total = excluded.total,
-      regimen = excluded.regimen, estimado = excluded.estimado, actualizado = now()
-    where apuntes.origen <> 'manual'`;
+  const clean = rows.map((a) => ({
+    fecha: a.fecha,
+    tipo: a.tipo,
+    origen: a.origen,
+    ref: a.ref,
+    contraparte: a.contraparte ?? null,
+    nif: a.nif ?? null,
+    pais: a.pais ?? null,
+    concepto: a.concepto ?? null,
+    base: r2(a.base),
+    tipo_iva: a.tipo_iva,
+    cuota_iva: r2(a.cuota_iva),
+    total: r2(a.total),
+    regimen: a.regimen,
+    deducible: a.deducible ?? true,
+    estimado: a.estimado ?? false,
+  }));
+  for (let i = 0; i < clean.length; i += 400) {
+    const chunk = clean.slice(i, i + 400);
+    await db`
+      insert into apuntes ${db(chunk, ...COLS)}
+      on conflict (origen, ref) do update set
+        fecha = excluded.fecha, contraparte = excluded.contraparte, pais = excluded.pais, concepto = excluded.concepto,
+        base = excluded.base, tipo_iva = excluded.tipo_iva, cuota_iva = excluded.cuota_iva, total = excluded.total,
+        regimen = excluded.regimen, estimado = excluded.estimado, actualizado = now()
+      where apuntes.origen <> 'manual'`;
+  }
 }
 
 /** Numera las facturas de venta (serie por año) por orden de fecha, sin huecos. Las ya numeradas no cambian. */
 async function numberSales() {
   const db = sql();
-  const pending = await db`select id, fecha from apuntes where tipo = 'venta' and numero is null order by fecha, id`;
-  for (const p of pending) {
-    const year = String(p.fecha instanceof Date ? p.fecha.toISOString() : p.fecha).slice(0, 4);
-    const serie = `MCD-${year}`;
-    const [c] = await db`
-      insert into contadores (serie, ultimo) values (${serie}, 1)
-      on conflict (serie) do update set ultimo = contadores.ultimo + 1
-      returning ultimo`;
-    await db`update apuntes set numero = ${`${serie}-${String(c.ultimo).padStart(5, "0")}`} where id = ${p.id}`;
+  const years = await db`select distinct extract(year from fecha)::int as y from apuntes where tipo = 'venta' and numero is null`;
+  for (const { y } of years) {
+    const serie = `MCD-${y}`;
+    await db.begin(async (tx) => {
+      await tx`insert into contadores (serie, ultimo) values (${serie}, 0) on conflict (serie) do nothing`;
+      const [{ ultimo }] = await tx`select ultimo from contadores where serie = ${serie} for update`;
+      const [{ n }] = await tx`
+        with p as (
+          select id, row_number() over (order by fecha, id) as rn
+          from apuntes where tipo = 'venta' and numero is null and extract(year from fecha) = ${y}
+        )
+        update apuntes a set numero = ${serie} || '-' || lpad((${ultimo}::int + p.rn)::text, 5, '0')
+        from p where a.id = p.id
+        returning (select count(*) from p)::int as n`.then((r) => (r.length ? r : [{ n: 0 }]));
+      await tx`update contadores set ultimo = ${ultimo}::int + ${n}::int where serie = ${serie}`;
+    });
   }
 }
 
@@ -59,6 +89,11 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
   // Siempre meses completos: los apuntes mensuales (publicidad, comisiones) se recalculan enteros
   from = `${from.slice(0, 7)}-01`;
   const res: SyncResult = { ventas: 0, compras: 0, gastos: 0, errores: [] };
+  const batch: Row[] = [];
+  const flush = async () => {
+    await upsertMany(batch);
+    batch.length = 0;
+  };
   const startMs = madridMidnight(from).getTime();
   const endMs = madridMidnight(addDays(to, 1)).getTime();
 
@@ -67,7 +102,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
     const orders = await fetchShopifyLedgerOrders(startMs, endMs);
     for (const o of orders) {
       const tax = o.tax > 0 ? o.tax : o.total - o.total / (1 + opts.ivaPct / 100);
-      await upsert({
+      batch.push({
         fecha: o.day,
         tipo: "venta",
         origen: "shopify",
@@ -83,6 +118,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
       });
       res.ventas++;
     }
+    await flush();
     // Pedidos cancelados o devueltos después: se quitan del libro si aún no tienen número
     const live = new Set(orders.map((o) => String(o.id)));
     const db = sql();
@@ -100,7 +136,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
     for (const [month, fee] of fees) {
       const nextFirst = addDays(`${month}-28`, 4).slice(0, 7) + "-01";
       const monthEnd = addDays(nextFirst, -1);
-      await upsert({
+      batch.push({
         fecha: monthEnd > to ? to : monthEnd,
         tipo: "gasto",
         origen: "comisiones",
@@ -116,7 +152,9 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
       });
       res.gastos++;
     }
+    await flush();
   } catch (e) {
+    batch.length = 0;
     res.errores.push(e instanceof Error ? e.message : "Shopify: error");
   }
 
@@ -125,7 +163,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
     const pf = await fetchPrintfulOrders(startMs);
     for (const p of pf) {
       if (p.createdMs < startMs || p.createdMs >= endMs || !p.id) continue;
-      await upsert({
+      batch.push({
         fecha: p.day,
         tipo: "compra",
         origen: "printful",
@@ -140,7 +178,9 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
       });
       res.compras++;
     }
+    await flush();
   } catch (e) {
+    batch.length = 0;
     res.errores.push(e instanceof Error ? e.message : "Printful: error");
   }
 
@@ -158,7 +198,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
         const nextFirst = addDays(`${month}-28`, 4).slice(0, 7) + "-01";
         const monthEnd = addDays(nextFirst, -1);
         const fecha = monthEnd > to ? to : monthEnd;
-        await upsert({
+        batch.push({
           fecha,
           tipo: "gasto",
           origen,
@@ -176,7 +216,9 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
         });
         res.gastos++;
       }
+      await flush();
     } catch (e) {
+      batch.length = 0;
       res.errores.push(e instanceof Error ? e.message : `${origen}: error`);
     }
   }
@@ -184,7 +226,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
   // Cuota de autónomos: un apunte por mes, sin IVA
   if (opts.autonomosMes > 0) {
     for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDays(m + "-28", 4).slice(0, 7)) {
-      await upsert({
+      batch.push({
         fecha: `${m}-01` < from ? from : `${m}-01`,
         tipo: "gasto",
         origen: "autonomos",
@@ -202,6 +244,7 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
     }
   }
 
+  await flush();
   await sql()`insert into sincronizaciones (desde, hasta, resultado) values (${from}, ${to}, ${sql().json(res)})`;
   return res;
 }

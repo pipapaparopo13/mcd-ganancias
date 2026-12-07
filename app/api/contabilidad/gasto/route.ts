@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   if (file instanceof File && file.size > 0) {
     if (file.size > 10 * 1024 * 1024) return bad("La factura pesa más de 10 MB");
     if (!/^(application\/pdf|image\/(jpeg|png|webp|heic))$/.test(file.type)) return bad("Sube un PDF o una foto");
-    if (!process.env.BLOB_READ_WRITE_TOKEN) return bad("Falta crear el Blob en Vercel (Storage → Blob)", 503);
+    if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) return bad("Falta crear el Blob en Vercel (Storage → Blob)", 503);
     const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(-80);
     const blob = await put(`facturas/${new Date().toISOString().slice(0, 7)}/${safe}`, file, { access: "private", addRandomSuffix: true, contentType: file.type });
     url = blob.url;
