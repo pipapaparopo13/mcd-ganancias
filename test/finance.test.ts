@@ -99,3 +99,10 @@ test("130 Navarra: tramos y pagos anteriores", () => {
   assert.equal(q2.pagosAnteriores, 456);
   assert.equal(q2.aIngresar, 456);
 });
+
+import { cuotaEscala } from "../lib/taxes";
+test("escala Navarra", () => {
+  assert.equal(cuotaEscala(0), 0);
+  assert.equal(cuotaEscala(4458), 579.54);
+  assert.equal(cuotaEscala(10000), Math.round((579.54 + (10000 - 4458) * 0.22) * 100) / 100);
+});

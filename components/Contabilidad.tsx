@@ -15,7 +15,7 @@ type Imp = {
 
 const eur = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR", useGrouping: "always" } as Intl.NumberFormatOptions);
 const money = (v: number) => eur.format(Math.abs(v) < 0.005 ? 0 : v);
-const ORIGEN: Record<string, string> = { shopify: "Shopify", printful: "Printful", meta: "Meta", google: "Google", autonomos: "Autónomos", comisiones: "Comisiones", manual: "A mano" };
+const ORIGEN: Record<string, string> = { shopify: "Shopify", printful: "Printful", meta: "Meta", google: "Google", autonomos: "Autónomos", comisiones: "Comisiones", manual: "A mano", fijo: "Fijo" };
 
 function currentQuarter() {
   const t = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
@@ -122,6 +122,9 @@ export default function Contabilidad({ settings }: { settings: Settings }) {
           <button className="btn" onClick={sync} disabled={busy}>
             Sincronizar
           </button>
+          <a className="solid" href={`/api/contabilidad/cierre?anio=${year}&trimestre=${tri}&pct130=${settings.pct130}`} style={{ textDecoration: "none" }}>
+            Cierre del {tri}T (ZIP)
+          </a>
         </div>
       </div>
 
@@ -169,13 +172,17 @@ export default function Contabilidad({ settings }: { settings: Settings }) {
               <ul style={{ margin: "10px 0 0", paddingLeft: 18, color: "var(--tx-2)", display: "grid", gap: 6 }}>
                 {f.avisos.map((a) => <li key={a}>{a}</li>)}
                 {imp.cuentas.sinFactura > 0 && <li>Faltan {imp.cuentas.sinFactura} facturas de compras o gastos por adjuntar (PDF).</li>}
-                <li>Modelo 130, modalidad segunda (rendimiento del año en curso, tramos 6/12/18/24 % de Hacienda Foral). Si llevas más de 2 años de alta y no elegiste la segunda en el 1T, se aplica la primera (rendimiento de hace dos años): confírmalo antes de presentar. Plazo del 4T: hasta el 31 de enero.</li>
+                <li>Modelo 130, modalidad segunda (rendimiento del año en curso, tramos 6/12/18/24 % de Hacienda Foral): es la obligatoria en tus dos primeros años de actividad (alta en julio de 2025). Hay que presentarlo aunque salga 0.</li>
+                <li>Plazos: día 20 del mes siguiente al trimestre; el 4.º trimestre, hasta el 30 de enero (F69) y el 31 (130).</li>
                 <li>Estos son borradores. Los presentas tú o tu gestoría en la sede de Hacienda Foral de Navarra.</li>
               </ul>
             </section>
           )}
         </>
       )}
+
+      <Anual year={year} pct130={settings.pct130} />
+      <Fijos onChange={load} />
 
       <section className="card">
         <div className="hero-top">
@@ -273,5 +280,126 @@ function Row({ l, v, p, total }: { l: string; v: string; p?: string; total?: boo
       <span className="p">{p || ""}</span>
       <span className="v">{v}</span>
     </div>
+  );
+}
+
+type AnualData = {
+  ok: boolean;
+  year: number;
+  trimestres: { tri: number; devengado: number; deducible: number; resultado: number; pago130: number }[];
+  iva: { devengado: number; deducible: number; resultado: number };
+  renta: { ingresos: number; gastos: number; rendimiento: number; reduccion: number; base: number; cuota: number; pagos130: number; resultado: number };
+};
+
+function Anual({ year, pct130 }: { year: number; pct130: number }) {
+  const [a, setA] = useState<AnualData | null>(null);
+  useEffect(() => {
+    fetch(`/api/contabilidad/anual?anio=${year}&pct130=${pct130}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => setA(j.ok ? j : null))
+      .catch(() => setA(null));
+  }, [year, pct130]);
+  if (!a) return null;
+  return (
+    <div className="grid two">
+      <section className="card">
+        <p className="lbl">Resumen de IVA · año {a.year}</p>
+        <div className="rows">
+          {a.trimestres.map((t) => (
+            <Row key={t.tri} l={`${t.tri}.º trimestre`} v={money(t.resultado)} p={`devengado ${money(t.devengado)}`} />
+          ))}
+          <Row l="IVA del año (resultado)" v={money(a.iva.resultado)} total />
+        </div>
+      </section>
+      <section className="card">
+        <p className="lbl">Renta {a.year} · estimación orientativa</p>
+        <p className="sub">Solo la tienda, sin otros ingresos ni deducciones personales. Escala general de Navarra.</p>
+        <div className="rows">
+          <Row l="Rendimiento neto de la actividad" v={money(a.renta.rendimiento)} />
+          <Row l="Reducción 5 % (simplificada)" v={`− ${money(a.renta.reduccion)}`} />
+          <Row l="Base aproximada" v={money(a.renta.base)} total />
+          <Row l="Cuota según la escala" v={money(a.renta.cuota)} />
+          <Row l="Ya adelantado en los 130" v={`− ${money(a.renta.pagos130)}`} />
+          <Row l={a.renta.resultado >= 0 ? "Te saldría a pagar (aprox.)" : "Te devolverían (aprox.)"} v={money(Math.abs(a.renta.resultado))} total />
+        </div>
+        <p className="note" style={{ marginTop: 10 }}>No incluye mínimo personal ni otras deducciones de Navarra, que lo bajan. Úsalo para saber cuánto apartar, no para presentar.</p>
+      </section>
+    </div>
+  );
+}
+
+type Fijo = { id: number; proveedor: string; nif: string | null; concepto: string | null; base: number; tipo_iva: number; dia: number; desde: string; activo: boolean; regimen: string };
+
+function Fijos({ onChange }: { onChange: () => void }) {
+  const [list, setList] = useState<Fijo[]>([]);
+  const [msg, setMsg] = useState("");
+  const load = useCallback(() => {
+    fetch("/api/contabilidad/fijos", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => j.ok && setList(j.rows))
+      .catch(() => {});
+  }, []);
+  useEffect(load, [load]);
+  async function add(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const body = Object.fromEntries(new FormData(form).entries());
+    const r = await fetch("/api/contabilidad/fijos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then((x) => x.json())
+      .catch(() => ({ ok: false, error: "Sin conexión" }));
+    if (r.ok) {
+      form.reset();
+      setMsg("Guardado. Se apunta solo cada mes al sincronizar.");
+      load();
+      onChange();
+    } else setMsg(r.error || "Error");
+  }
+  async function stop(id: number) {
+    if (!window.confirm("¿Dejar de apuntar este gasto cada mes? Lo ya apuntado se queda.")) return;
+    await fetch(`/api/contabilidad/fijos?id=${id}`, { method: "DELETE" });
+    load();
+  }
+  return (
+    <section className="card">
+      <p className="lbl">Gastos fijos de cada mes</p>
+      <p className="sub">Shopify, apps, dominio, móvil… Se apuntan solos el día que digas. Luego puedes adjuntar la factura real.</p>
+      {list.filter((x) => x.activo).length > 0 && (
+        <ul className="list">
+          {list
+            .filter((x) => x.activo)
+            .map((x) => (
+              <li key={x.id} style={{ gridTemplateColumns: "1fr auto" }}>
+                <span>
+                  <span className="t">{x.proveedor}</span> <span className="s">{x.concepto}</span>
+                  <br />
+                  <span className="s">
+                    día {x.dia} de cada mes desde {x.desde} · {x.regimen === "isp" ? "UE, sujeto pasivo" : x.regimen === "sin_iva" ? "sin IVA" : `IVA ${x.tipo_iva} %`} ·{" "}
+                    <button className="link bad" onClick={() => stop(x.id)}>Quitar</button>
+                  </span>
+                </span>
+                <span className="v"><span className="t">{money(x.regimen === "general" ? x.base * (1 + x.tipo_iva / 100) : x.base)}</span><br /><span className="s">base {money(x.base)}</span></span>
+              </li>
+            ))}
+        </ul>
+      )}
+      <form className="form" onSubmit={add} style={{ maxWidth: "none", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+        <label className="field"><span>Proveedor</span><input name="proveedor" required placeholder="Shopify" /></label>
+        <label className="field"><span>Concepto</span><input name="concepto" placeholder="Plan Basic" /></label>
+        <label className="field"><span>NIF</span><input name="nif" /></label>
+        <label className="field"><span>Base al mes (sin IVA, €)</span><input name="base" inputMode="decimal" required /></label>
+        <label className="field"><span>IVA (%)</span><input name="tipo_iva" inputMode="decimal" defaultValue="21" /></label>
+        <label className="field"><span>Día del mes</span><input name="dia" inputMode="numeric" defaultValue="1" /></label>
+        <label className="field"><span>Desde</span><input name="desde" type="date" required /></label>
+        <label className="field"><span>Régimen</span>
+          <select name="regimen" defaultValue="general">
+            <option value="general">IVA español</option>
+            <option value="isp">Empresa de la UE (sujeto pasivo)</option>
+            <option value="sin_iva">Sin IVA</option>
+          </select>
+        </label>
+        <div style={{ alignSelf: "end" }}><button className="solid">Añadir</button></div>
+      </form>
+      {msg && <p className="note" style={{ marginTop: 8 }}>{msg}</p>}
+    </section>
   );
 }

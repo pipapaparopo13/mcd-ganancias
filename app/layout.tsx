@@ -8,7 +8,8 @@ const archivo = Archivo({ subsets: ["latin"], variable: "--font-archivo", displa
 export const metadata: Metadata = {
   title: "MCD · Centro de mando",
   robots: { index: false, follow: false },
-  icons: { icon: "/icon.svg" },
+  icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "MCD", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = { themeColor: "#151515", width: "device-width", initialScale: 1 };

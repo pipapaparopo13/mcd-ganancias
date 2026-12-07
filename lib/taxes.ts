@@ -100,3 +100,69 @@ export function m130(yearRows: Apunte[], q: number, year: number, pctFijo = 0): 
     aIngresar: r2(Math.max(0, c.cuota - paid)),
   };
 }
+
+/** Escala general del IRPF de Navarra 2026 (orientativa, publicada por terceros; contrastar con la Ley Foral). */
+const ESCALA_NAVARRA: [number, number][] = [
+  [4458, 13],
+  [10030, 22],
+  [21175, 25],
+  [35663, 28],
+  [51266, 36.5],
+  [66869, 41.5],
+  [89159, 44],
+  [139310, 47],
+  [195034, 49],
+  [334344, 50.5],
+  [Infinity, 52],
+];
+
+export function cuotaEscala(base: number): number {
+  let prev = 0;
+  let cuota = 0;
+  for (const [hasta, tipo] of ESCALA_NAVARRA) {
+    if (base <= prev) break;
+    cuota += ((Math.min(base, hasta) - prev) * tipo) / 100;
+    prev = hasta;
+  }
+  return r2(cuota);
+}
+
+export type Anual = {
+  year: number;
+  trimestres: { tri: number; devengado: number; deducible: number; resultado: number; pago130: number }[];
+  iva: { devengado: number; deducible: number; resultado: number };
+  renta: { ingresos: number; gastos: number; rendimiento: number; reduccion: number; base: number; cuota: number; pagos130: number; resultado: number };
+};
+
+/** Resumen del año: IVA de los 4 trimestres y una estimación orientativa de la renta (solo la actividad). */
+export function resumenAnual(yearRows: Apunte[], year: number, pctFijo = 0): Anual {
+  const trimestres = [1, 2, 3, 4].map((tri) => {
+    const { from, to } = quarterRange(year, tri);
+    const f = f69(yearRows.filter((a) => a.fecha >= from && a.fecha <= to));
+    const m = m130(yearRows, tri, year, pctFijo);
+    return { tri, devengado: f.totalDevengado, deducible: f.totalDeducible, resultado: f.resultado, pago130: m.aIngresar };
+  });
+  const sum = (k: "devengado" | "deducible" | "resultado" | "pago130") => r2(trimestres.reduce((a, t) => a + t[k], 0));
+  const ingresos = yearRows.filter((a) => a.tipo === "venta").reduce((s, a) => s + a.base, 0);
+  const gastos = yearRows.filter((a) => a.tipo !== "venta" && a.deducible).reduce((s, a) => s + a.base, 0);
+  const rendimiento = ingresos - gastos;
+  const reduccion = rendimiento > 0 ? rendimiento * 0.05 : 0;
+  const base = Math.max(0, rendimiento - reduccion);
+  const cuota = cuotaEscala(base);
+  const pagos130 = sum("pago130");
+  return {
+    year,
+    trimestres,
+    iva: { devengado: sum("devengado"), deducible: sum("deducible"), resultado: sum("resultado") },
+    renta: {
+      ingresos: r2(ingresos),
+      gastos: r2(gastos),
+      rendimiento: r2(rendimiento),
+      reduccion: r2(reduccion),
+      base: r2(base),
+      cuota,
+      pagos130,
+      resultado: r2(cuota - pagos130),
+    },
+  };
+}

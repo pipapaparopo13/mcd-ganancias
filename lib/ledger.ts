@@ -244,6 +244,42 @@ export async function syncLedger(from: string, to: string, opts: { ivaPct: numbe
     }
   }
 
+  // Gastos fijos que Pipa da de alta: un apunte por mes desde su fecha de inicio
+  try {
+    const fijos = await sql()`select * from recurrentes where activo`;
+    for (const f of fijos) {
+      const desde = f.desde instanceof Date ? f.desde.toISOString().slice(0, 10) : String(f.desde).slice(0, 10);
+      for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDays(m + "-28", 4).slice(0, 7)) {
+        const nextFirst = addDays(`${m}-28`, 4).slice(0, 7) + "-01";
+        const last = Number(addDays(nextFirst, -1).slice(8));
+        const fecha = `${m}-${String(Math.min(Number(f.dia) || 1, last)).padStart(2, "0")}`;
+        if (fecha < desde || fecha > to) continue;
+        const base = Number(f.base);
+        const tipoIva = Number(f.tipo_iva);
+        const isp = f.regimen === "isp";
+        batch.push({
+          fecha,
+          tipo: "gasto",
+          origen: "fijo",
+          ref: `${f.id}-${m}`,
+          contraparte: f.proveedor,
+          nif: f.nif,
+          concepto: `${f.concepto || f.proveedor} ${m}`,
+          base,
+          tipo_iva: f.regimen === "sin_iva" ? 0 : tipoIva,
+          cuota_iva: f.regimen === "sin_iva" ? 0 : (base * tipoIva) / 100,
+          total: isp || f.regimen === "sin_iva" ? base : base * (1 + tipoIva / 100),
+          regimen: f.regimen,
+          estimado: true,
+        });
+        res.gastos++;
+      }
+    }
+  } catch (e) {
+    batch.length = 0;
+    res.errores.push(e instanceof Error ? e.message : "Gastos fijos: error");
+  }
+
   await flush();
   await sql()`insert into sincronizaciones (desde, hasta, resultado) values (${from}, ${to}, ${sql().json(res)})`;
   return res;

@@ -62,6 +62,20 @@ export async function migrate() {
       desde date, hasta date,
       resultado jsonb
     )`;
+  await db`
+    create table if not exists recurrentes (
+      id bigserial primary key,
+      proveedor text not null,
+      nif text,
+      concepto text,
+      base numeric(12,2) not null,
+      tipo_iva numeric(5,2) not null default 21,
+      regimen text not null default 'general',
+      dia integer not null default 1,
+      desde date not null,
+      activo boolean not null default true,
+      creado timestamptz not null default now()
+    )`;
   migrated = true;
 }
 
