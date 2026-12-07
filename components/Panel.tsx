@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
 import type { AdsSummary, DayPoint, Money, ShopView } from "@/lib/finance";
+import Contabilidad from "@/components/Contabilidad";
 
 type Data = {
   ok: boolean;
@@ -16,7 +17,7 @@ type Data = {
   demo: boolean;
 };
 
-type Tab = "dinero" | "resumen" | "tienda" | "marketing" | "ajustes";
+type Tab = "dinero" | "resumen" | "tienda" | "marketing" | "contabilidad" | "ajustes";
 type PKey = "today" | "week" | "month" | "quarter" | "range";
 
 const TABS: [Tab, string][] = [
@@ -24,6 +25,7 @@ const TABS: [Tab, string][] = [
   ["resumen", "Resumen"],
   ["tienda", "Tienda"],
   ["marketing", "Marketing"],
+  ["contabilidad", "Contabilidad"],
   ["ajustes", "Ajustes"],
 ];
 const PERIODS: [PKey, string][] = [
@@ -143,7 +145,7 @@ export default function Panel() {
   }
 
   const time = data ? new Date(data.generatedAt).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }) : "";
-  const showPeriod = tab !== "ajustes";
+  const showPeriod = tab !== "ajustes" && tab !== "contabilidad";
 
   return (
     <div className={`wrap ${loading ? "loading" : ""}`}>
@@ -210,6 +212,7 @@ export default function Panel() {
         {tab === "resumen" && data && <Resumen d={data} />}
         {tab === "tienda" && data && <Tienda d={data} />}
         {tab === "marketing" && data && <Marketing d={data} />}
+        {tab === "contabilidad" && <Contabilidad settings={settings} />}
         {tab === "ajustes" && (
           <Ajustes
             settings={settings}
@@ -679,6 +682,7 @@ function Ajustes({ settings, onSave, onLogout }: { settings: Settings; onSave: (
       ["autonomosMes", "Cuota de autónomos (€ al mes)"],
       ["shopifyMes", "Shopify (€ al mes)"],
       ["otrosMes", "Otros gastos fijos (€ al mes)"],
+      ["pct130", "Modelo 130: % del rendimiento"],
     ],
     []
   );

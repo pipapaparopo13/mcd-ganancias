@@ -8,6 +8,7 @@ export type Settings = {
   autonomosMes: number; // cuota de autónomos (€/mes)
   shopifyMes: number; // cuota Shopify (€/mes)
   otrosMes: number; // otros gastos fijos (€/mes)
+  pct130: number; // % del pago fraccionado del IRPF (modelo 130)
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -17,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autonomosMes: 89,
   shopifyMes: 0,
   otrosMes: 0,
+  pct130: 20,
 };
 
 export const SETTINGS_COOKIE = "mcd_ajustes";
@@ -28,6 +30,7 @@ const LIMITS: Record<keyof Settings, [number, number]> = {
   autonomosMes: [0, 2000],
   shopifyMes: [0, 2000],
   otrosMes: [0, 20000],
+  pct130: [0, 30],
 };
 
 export function parseSettings(raw: unknown): Settings {

@@ -51,7 +51,7 @@ test("cuenta de resultados", () => {
       { id: 1, name: "#1", createdMs: start + 3600e3, day, total: 121, country: "ES", items: [] },
       { id: 2, name: "#2", createdMs: start - 1000, day: "2026-12-05", total: 999, country: "ES", items: [] },
     ],
-    printful: [{ externalId: "1", createdMs: start + 7200e3, day, gross: 24.2, vat: 4.2, status: "fulfilled" }],
+    printful: [{ id: 9, externalId: "1", createdMs: start + 7200e3, day, gross: 24.2, vat: 4.2, status: "fulfilled" }],
     meta: [{ day, spend: 10, purchases: 1, value: 121, clicks: 5 }],
     google: [{ day, spend: 2, purchases: 0, value: 0, clicks: 1 }],
   };

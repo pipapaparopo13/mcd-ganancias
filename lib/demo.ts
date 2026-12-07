@@ -35,7 +35,7 @@ export function demoInputs(now: Date): Inputs {
       id++;
       orders.push({ id, name: `#${4000 + id - 7000000000}`, createdMs: t, day: madridDay(new Date(t)), total, country: rand(id) > 0.9 ? "FR" : "ES", items: [{ title: p[0], qty, amount: p[1] * qty, productId: PRODUCTOS.indexOf(p) + 1 }] });
       const gross = (p[1] > 30 ? 21.5 : 11.2) * qty + 4.49;
-      printful.push({ externalId: String(id), createdMs: t + 3600000, day: madridDay(new Date(t + 3600000)), gross, vat: gross - gross / 1.21, status: "fulfilled" });
+      printful.push({ id, externalId: String(id), createdMs: t + 3600000, day: madridDay(new Date(t + 3600000)), gross, vat: gross - gross / 1.21, status: "fulfilled" });
     }
     const d = addDays(madridDay(now), -i);
     meta.push({ day: d, spend: i < 1 ? 14 : 19 + rand(i) * 6, purchases: Math.round(rand(i + 3) * 5), value: rand(i + 4) * 160, clicks: 120 });

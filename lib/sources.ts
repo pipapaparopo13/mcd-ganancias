@@ -15,6 +15,7 @@ export type Order = {
 };
 
 export type PrintfulOrder = {
+  id: number;
   externalId: string;
   createdMs: number;
   day: string;
@@ -113,6 +114,51 @@ export function fetchShopifyOrders(startMs: number, endMs: number): Promise<Orde
   });
 }
 
+/** Pedidos con lo necesario para el libro de facturas (sin caché: es para contabilidad). */
+export type LedgerOrder = { id: number; name: string; day: string; total: number; tax: number; customer: string; country: string };
+
+export async function fetchShopifyLedgerOrders(startMs: number, endMs: number): Promise<LedgerOrder[]> {
+  const fields = "id,name,created_at,current_total_price,current_total_tax,cancelled_at,financial_status,test,billing_address,shipping_address,customer";
+  let url: string | null =
+    `https://${SHOP()}/admin/api/${SHOPIFY_API}/orders.json?status=any&limit=250` +
+    `&created_at_min=${new Date(startMs).toISOString()}&created_at_max=${new Date(endMs).toISOString()}&fields=${fields}`;
+  const out: LedgerOrder[] = [];
+  let token = await shopifyToken();
+  let retried = false;
+  for (let page = 0; url && page < 80; page++) {
+    const r: Response = await fetch(url, { headers: { "x-shopify-access-token": token, "user-agent": UA }, cache: "no-store" });
+    if (r.status === 401 && !retried) {
+      retried = true;
+      token = await shopifyToken(true);
+      page--;
+      continue;
+    }
+    if (!r.ok) throw safeError("Shopify", r.status);
+    const d = await r.json();
+    for (const o of d.orders || []) {
+      if (o.test || o.cancelled_at) continue;
+      if (o.financial_status === "refunded" || o.financial_status === "voided") continue;
+      const total = Number(o.current_total_price) || 0;
+      if (total <= 0) continue;
+      const addr = o.billing_address || o.shipping_address || {};
+      const name = [addr.first_name || o.customer?.first_name, addr.last_name || o.customer?.last_name].filter(Boolean).join(" ");
+      out.push({
+        id: o.id,
+        name: o.name,
+        day: madridDay(new Date(Date.parse(o.created_at))),
+        total,
+        tax: Number(o.current_total_tax) || 0,
+        customer: addr.company || name,
+        country: addr.country_code || "",
+      });
+    }
+    const link = r.headers.get("link") || "";
+    const next = link.split(",").find((p) => p.includes('rel="next"'));
+    url = next ? (next.match(/<([^>]+)>/)?.[1] ?? null) : null;
+  }
+  return out;
+}
+
 // ---------- Printful ----------
 const SKIP_PRINTFUL = new Set(["draft", "canceled", "cancelled", "failed"]);
 
@@ -142,6 +188,7 @@ export function fetchPrintfulOrders(startMs: number): Promise<PrintfulOrder[]> {
         const gross = Number(o.costs?.total) || 0;
         const vat = Number(o.costs?.vat) || 0;
         out.push({
+          id: Number(o.id) || 0,
           externalId: String(o.external_id || ""),
           createdMs,
           day: madridDay(new Date(createdMs)),
