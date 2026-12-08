@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { resolvePeriod, windowBounds, type PeriodKey } from "@/lib/periods";
 import { parseSettings } from "@/lib/settings";
 import { fetchGoogleCampaigns, fetchGoogleDays, fetchMetaCampaigns, fetchMetaDays, fetchPaymentFees, fetchPrintfulOrders, fetchProductImages, fetchShopifyOrders, type CampaignDay } from "@/lib/sources";
-import { addDays, madridDay } from "@/lib/tz";
+import { addDays, madridDay, madridMidnight } from "@/lib/tz";
 import { adsSummary, campaignsView, computeMoney, dailySeries, monthForecast, shopView, type Inputs } from "@/lib/finance";
 import { clearCache } from "@/lib/cache";
 import { demoCampaigns, demoInputs } from "@/lib/demo";
@@ -20,11 +20,15 @@ export async function GET(req: Request) {
 
   const now = new Date();
   const spec = resolvePeriod(key, now, q.get("desde") ?? undefined, q.get("hasta") ?? undefined);
-  const startMs = windowBounds(spec.previous).startMs;
-  const endMs = windowBounds(spec.current).endMs;
+  const todayKey = madridDay(now);
+  // Siempre cargamos el mes en curso para la previsión de fin de mes
+  const monthStart = `${todayKey.slice(0, 7)}-01`;
+  const startMs = Math.min(windowBounds(spec.previous).startMs, madridMidnight(monthStart).getTime());
+  const endMs = Math.max(windowBounds(spec.current).endMs, windowBounds({ from: monthStart, to: todayKey }).endMs);
+  const adsFrom = [spec.previous.from, monthStart].sort()[0];
+  const adsTo = [spec.current.to, todayKey].sort()[1];
 
   const errors: string[] = [];
-  const todayKey = madridDay(now);
   // Campañas: el periodo y además los 3 últimos días (para avisar de las que gastan sin vender)
   const cFrom = [spec.current.from, addDays(todayKey, -2)].sort()[0];
   const cTo = [spec.current.to, todayKey].sort()[1];
@@ -38,8 +42,8 @@ export async function GET(req: Request) {
     const [shop, pf, meta, google, mc, gc, fees] = await Promise.allSettled([
       fetchShopifyOrders(startMs, endMs),
       fetchPrintfulOrders(startMs),
-      fetchMetaDays(spec.previous.from, spec.current.to),
-      fetchGoogleDays(spec.previous.from, spec.current.to),
+      fetchMetaDays(adsFrom, adsTo),
+      fetchGoogleDays(adsFrom, adsTo),
       fetchMetaCampaigns(cFrom, cTo),
       fetchGoogleCampaigns(cFrom, cTo),
       fetchPaymentFees(startMs, endMs),
@@ -59,6 +63,7 @@ export async function GET(req: Request) {
     }
   }
   const money = computeMoney(inputs, spec.current, settings, now);
+  const monthMoney = computeMoney(inputs, { from: monthStart, to: todayKey }, settings, now);
 
   const shop = shopView(inputs, spec.current, settings, money.ads);
   if (process.env.DEMO === "1") {
@@ -88,7 +93,8 @@ export async function GET(req: Request) {
     shop,
     campaigns: campaignsView(campaigns, spec.current, money, todayKey),
     realFees,
-    forecast: spec.key === "month" ? monthForecast(money.profit, money.revenue, todayKey, now) : null,
+    forecast: monthForecast(monthMoney.profit, monthMoney.revenue, todayKey, now),
+    monthSoFar: { profit: monthMoney.profit, revenue: monthMoney.revenue, orders: monthMoney.orders },
     errors,
     demo: process.env.DEMO === "1",
   };

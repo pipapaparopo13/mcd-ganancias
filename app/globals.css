@@ -160,3 +160,9 @@ button, input, select { font: inherit; color: inherit; }
 .hero-lines strong.good { color: var(--green); } .hero-lines strong.bad { color: var(--red); }
 .field select { background: var(--bg); border: 1px solid var(--line-2); border-radius: 10px; padding: 11px 12px; font-size: 17px; width: 100%; min-width: 0; }
 .link { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; font-size: inherit; }
+.mes { display: flex; align-items: center; gap: 14px 28px; flex-wrap: wrap; }
+.mes > div { flex: 1 1 220px; min-width: 0; }
+.mes .v { font-size: 34px; font-weight: 700; letter-spacing: -.02em; margin: 4px 0 2px; }
+.mes .v.good { color: var(--green); } .mes .v.bad { color: var(--red); }
+.mes .op { font-size: 28px; color: var(--tx-2); }
+@media (max-width: 560px) { .mes .op { display: none; } .mes .v { font-size: 28px; } }

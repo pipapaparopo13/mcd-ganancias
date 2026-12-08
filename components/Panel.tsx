@@ -16,6 +16,7 @@ type Data = {
   campaigns: CampaignView[];
   realFees: boolean;
   forecast: { daysInMonth: number; elapsedDays: number; profit: number; revenue: number } | null;
+  monthSoFar?: { profit: number; revenue: number; orders: number };
   errors: string[];
   demo: boolean;
 };
@@ -263,6 +264,7 @@ function Dinero({ d, pkey, objetivo }: { d: Data; pkey: PKey; objetivo: number }
   const time = new Date(d.generatedAt).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" });
   return (
     <div className="stack">
+      {d.forecast && d.monthSoFar && <MesStrip so={d.monthSoFar} f={d.forecast} />}
       <section className="card in">
         <div className="hero-top">
           <p className="lbl">
@@ -293,7 +295,7 @@ function Dinero({ d, pkey, objetivo }: { d: Data; pkey: PKey; objetivo: number }
 
       <div className="grid two">
         <Hucha />
-        {d.forecast && <Objetivo profit={m.profit} f={d.forecast} objetivo={objetivo} />}
+        {d.forecast && <Objetivo profit={d.monthSoFar?.profit ?? m.profit} f={d.forecast} objetivo={objetivo} />}
       </div>
 
       <section className="card in in-1 eq" aria-label="Cuenta">
@@ -434,6 +436,25 @@ function Hucha() {
         <div className="row"><span className="l">IRPF (130) hasta hoy</span><span className="p" /><span className="v">{money(irpf)}</span></div>
       </div>
       <p className="note" style={{ marginTop: 10 }}>Sale del libro de Contabilidad. Pulsa Sincronizar allí si falta algo reciente.</p>
+    </section>
+  );
+}
+
+function MesStrip({ so, f }: { so: { profit: number; revenue: number; orders: number }; f: { daysInMonth: number; elapsedDays: number; profit: number; revenue: number } }) {
+  const mes = new Date().toLocaleDateString("es-ES", { timeZone: "Europe/Madrid", month: "long" });
+  return (
+    <section className="card in mes" aria-label="Este mes">
+      <div>
+        <p className="lbl">Llevas en {mes}</p>
+        <div className={`num v ${so.profit >= 0 ? "good" : "bad"}`}>{money(so.profit)}</div>
+        <span className="sub">de beneficio · {money(so.revenue)} de ventas · {so.orders} pedidos</span>
+      </div>
+      <span className="op" aria-hidden="true">→</span>
+      <div>
+        <p className="lbl">Esperado a fin de mes</p>
+        <div className={`num v ${f.profit >= 0 ? "good" : "bad"}`}>{money(f.profit)}</div>
+        <span className="sub">a este ritmo · {money(f.revenue)} de ventas · día {Math.ceil(f.elapsedDays)} de {f.daysInMonth}</span>
+      </div>
     </section>
   );
 }
